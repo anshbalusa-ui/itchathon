@@ -25,11 +25,13 @@ Shared interfaces are the versioned records in the architecture document. Implem
 
 ## Goal 1 — Consumer Scanning Integration Hardening
 
-**Objective:** close the source/runtime evidence gap in self-start, pause, recovery and cancellation after integration, without another scanner architecture. This is the recommended next assignment. Physical reconstruction/accuracy remains a separate gate.
+**Objective:** close the source/runtime evidence gap in self-start, pause, recovery and cancellation after integration, without another scanner architecture. Physical reconstruction/accuracy remains a separate gate.
+
+**Status:** source-level hardening and its original bounded evidence are recorded in [Consumer Scan Hardening](ONYOU_CONSUMER_SCAN_HARDENING.md). Goals 2 and 3 subsequently delivered the Studio foundation and parametric garment development. The [next-generation candidate](ONYOU_NEXT_GENERATION_PLATFORM.md) integrates these completed workstreams and tracks independent completion, simulation and publication work. Do not repeat the scanner repairs; native human reconstruction and physical accuracy remain unverified.
 
 **Reuse:** `BodyCaptureModel`, `BodyScanCameraStatus`, `BodyCaptureCamera`/controller, `BodyCaptureArchive`, `BodyCaptureCoverage`, `BodyCaptureTurn`, existing saved-avatar transaction and current scene/capture UI. PR #29 already implements the feature and native-pose filtering; do not implement it again.
 
-**Exact missing work:** current policy tests exercise status/angle decisions, but do not deterministically drive the actual five-second task, native-start continuation, prompt/inactive ordering and generation cancellation. Add only the smallest clock/native-start seam needed to exercise that existing coordinator. Inspect current source first and skip any case already covered on the delivered head. Keep native camera capability and runtime framing checks intact; a test-controlled start result is not a real camera or successful personal scan.
+**Exact missing work:** the original deterministic coordinator gap is addressed in the hardening handoff: actual countdown/wait, native-start completion, pause/generation fences, recovery and failure/unwind behavior now have focused coverage. Physical/native input and reconstruction validation remains outstanding, not a dependency of a standardized-model studio. Keep every capability/framing/quality gate intact; controlled test outcomes are not camera evidence.
 
 **Dependencies:** reviewed consolidation and affected-case execution authorization for this next task; no phone, LiDAR data, new model, backend or studio. Native depth/intrinsics/rotating-human assumptions stay documented, not guessed around.
 
@@ -98,15 +100,17 @@ Shared interfaces are the versioned records in the architecture document. Implem
 
 ## Goal 4 — Statistical Avatar Completion Prototype
 
-**Objective:** determine whether a properly licensed parametric model can fit incomplete observations with explicit support/uncertainty and abstention. This is a new capability, not an already completed branch.
+**Status:** isolated authored-reference observation, procedural fit and held-out evaluation implemented and verified. Licensed statistical fitting and production admission remain blocked on rights, calibrated data and independent validation. See the [unified candidate handoff](ONYOU_NEXT_GENERATION_PLATFORM.md).
+
+**Objective:** determine whether a properly licensed parametric model can fit incomplete observations with explicit support/uncertainty and abstention.
 
 **Reuse:** observation/pose/depth association concepts, immutable mesh/hash/coordinate checks and licensed authored reference baseline. The current `BodyShapeKernel` is a procedural measurement-driven baseline only; it is not a learned estimator. Current raw capture cleanup and saved avatars stay untouched.
 
-**Exact missing work:** pinned commercial evaluation rights, isolated observation importer/normalizer, licensed shape/pose fitting, visibility/support maps, residual/sensitivity report and held-out evaluation. Obtain a purpose-authorized calibrated dataset; do not assume current saved USDZ or yaw bins supply missing camera/region evidence. No model download until code/model/weights/data/output/deployment rights are clear.
+**Exact missing work:** pinned commercial evaluation/deployment/output rights, purpose-authorized calibrated evidence, one licensed visibility-aware shape/pose fit and held-out comparison against the isolated procedural baseline. Do not assume a saved USDZ or yaw bin provides calibrated camera/region evidence. No model download until code/model/weights/data/output/deployment rights are clear.
 
 **Dependencies:** commercial/data/privacy gate and the minimum shared avatar/evidence contracts. Goals 2–3 may run in parallel using standardized models. Company R&D is not automatically allowed by academic noncommercial licenses. If rights are unavailable, record the statistical comparison blocked; procedural baseline plumbing is not a completed statistical feature.
 
-**Files/modules:** future `Tools/AvatarCompletionPrototype/`, `Shared/Contracts/` avatar/observation/support/uncertainty records; a separate fixture/evidence workspace outside personal stores. No production native store or scan acceptance change.
+**Files/modules:** `Tools/AvatarCompletionPrototype/` and consumed `Shared/Contracts/` avatar/observation/support records; experimental fixtures and evidence remain outside personal stores. No production native store or scan acceptance change.
 
 **Deliverables:** reproducible small licensed experiment fitting masked partial depth/mesh plus silhouettes/joints, separate output mesh/lineage/support map, neutral/no-completion baseline, held-out-view/region ablations and a go/no-go report. Use one model family initially; no giant dataset, training program, broad model bake-off or consumer upload service.
 
@@ -118,15 +122,17 @@ Shared interfaces are the versioned records in the architecture document. Implem
 
 ## Goal 5 — Garment Simulation Feasibility
 
+**Status:** rest-panel meshing, oriented seam/material contracts, IPC Toolkit rigid-panel contact feasibility and source-bound Studio result inspection implemented and verified. Sewn garment dynamics/drape remain unsupported; do not promote the contact component to a cloth result. See the [unified candidate handoff](ONYOU_NEXT_GENERATION_PLATFORM.md).
+
 **Objective:** select an honestly scoped path beyond illustrative draping, or document why commercial rights/deployment/numerical requirements block it. Do not build a full physics engine.
 
 **Reuse:** Goal 3 pattern/seam/size revisions, Goal 2 licensed standardized models, native visual shell only as an illustrative baseline and shared immutable run/version metadata. Personal completion is not a dependency.
 
-**Exact missing work:** written commercial apparel API/engine evaluation access; exact fabric/seam/contact inputs; one reproducible candidate run or a clearly documented unavailable prerequisite. Evaluate CLO/Browzwear hosted/plugin/CLI options against a bounded IPC/contact-component proof, not an assumption that a collision toolkit is a complete apparel solver. PhysX may be a real-time visualization comparator only where its GPU/platform terms fit.
+**Exact missing work:** a commercially permissible sewn-garment solver or vendor evaluation, measured stretch/shear/bending and thickness/contact data, seam/fold enforcement and a stitched multi-panel solve on the exact current references. The runnable IPC contact component verifies neither a constitutive model nor garment assembly.
 
 **Dependencies:** Goal 3's supported pattern/seam contract and model/material rights. Commercial API access is a real prerequisite, not a mockable success. Stop the component path if it becomes a full constitutive-model/time-integrator/garment engine project.
 
-**Files/modules:** future `Tools/GarmentSimulationFeasibility/`, a small solver/vendor adapter, shared `MaterialRevision`/`SimulationRun`/result-status schemas and evidence outside product stores. No iOS physics migration.
+**Files/modules:** `Tools/GarmentSimulationFeasibility/`, Studio panel mesher and offline inspection, consumed `MaterialRevision`/input/run/result schemas and evidence outside the editable project store. No iOS physics migration.
 
 **Deliverables:** one T-shirt/model/material/pose input set with units and full versions; candidate rights/deployment/operation comparison; a real run when permitted, termination/failure reporting, numerical repeatability/perturbation observations and a buy/integrate/defer decision. If no runnable licensed candidate is available, say exactly what is blocked rather than fabricating drape output.
 
@@ -138,15 +144,17 @@ Shared interfaces are the versioned records in the architecture document. Implem
 
 ## Goal 6 — Connect Brands and Consumers
 
+**Status:** explicit Studio approval/export and separate native admission, render and reopen verified for local illustrative T-shirt packages on authored Fit Models A/B. Personal placement, experimentally simulated publication and broader distribution remain unsupported. See the [unified candidate handoff](ONYOU_NEXT_GENERATION_PLATFORM.md).
+
 **Objective:** move an approved, revisioned garment into an honest compatible consumer preview without marketplace scope or forged capture provenance.
 
 **Reuse:** Goal 2–3 project/revisions/specs; current consumer scene/pose/integrity/closet concepts; Goal 1 hardened capture/storage boundaries. Simulation/completion may remain absent, and their absence must be labelled.
 
-**Exact missing work:** versioned approved `PublishedGarmentPackage`, source/size/rights/status compatibility validator, a real package export/import path, separate brand-garment consumer identity and viewer adapter. Do not force brand assets through `GarmentPatternEvidence` or synthesize a metric camera record. Validate meter/frame/pose/material/asset-hash compatibility and expose unsupported states.
+**Exact missing work:** an explicitly validated compatible personal placement/pose contract, a supported complete simulation interchange when available, and publisher trust, distribution and revocation design. Do not invent capture metadata or automatically resize a garment for an avatar.
 
 **Dependencies:** Goal 3 and approved shared contract; Goal 1 for personal-store safety. Goal 5 is required only for simulation claims, not illustrative publication. No dependency on personally completed hidden anatomy.
 
-**Files/modules:** `Studio/` approval/export, `Shared/Contracts/` published garment schemas/fixtures, a narrowly scoped `Sources/Closet/` brand-origin import model and `Sources/TryOn/` rendering adapter. Transport/backend is a separate decision; a local approved package proves compatibility first.
+**Files/modules:** Studio approval/export, `Shared/Contracts/` publication schema and cross-language fixtures, `Sources/BrandGarments/` isolated import/store/SceneKit adapter, and a link in the existing closet.
 
 **Deliverables:** one actual approved T-shirt revision/size package exported by studio and imported/viewed by the native consumer; immutable product/revision IDs, rights/hash validation, compatibility/status UI and safe replacement/rollback. Keep private source patterns/manufacturing IP out of public packages unless explicitly approved.
 
@@ -155,6 +163,12 @@ Shared interfaces are the versioned records in the architecture document. Implem
 **Risks/deferred verification:** rights/IP leakage, unsupported asset features/scale, stale version/cache identity, trust/signing strategy and future distribution security. Personal fit remains unvalidated even when the transport and rendering round-trip pass.
 
 **Must not rebuild:** shopper closet/scanner/renderer, studio editing, catalog marketplace, payments, retailer scraping or social sharing.
+
+## Later — Manufacturing marker development
+
+**Status:** bounded offline geometry experiment implemented. It places full cutting polygons from exact saved sizes by material with directed grain, spacing and count checks; JSON/SVG reports compare geometric utilization to a validated single-lane baseline. It is not a production marker or an optimality claim.
+
+**Exact missing work:** designer/factory approval, documented fabric and cut-process semantics (selvages, shrinkage, nap, folds, defects, notch rules, margins and mixed-size quantities), robust polygon nesting and shared physical sample/export validation. Do not infer production yield from the authored experiment or proprietary screenshots.
 
 ## Goal 7 — Commercial and Release Readiness
 
@@ -184,7 +198,9 @@ Shared interfaces are the versioned records in the architecture document. Implem
 - UI work needs actual rendered/interactive surface evidence; mocks or source inspection alone are not UI proof. Synthetic/mannequin assets are labelled and never represent a personal scan.
 - Code/math tests establish code/math only. Real human geometry, metric accuracy, fabric response, pressure, fit and commercial rights each need their own evidence. No performance claim without measurements.
 
-## Ready-to-use next OMP/Codex task — Goal 1 only
+## Historical Goal 1 task scope — do not repeat
+
+The following prompt records the assignment implemented by the hardening branch. Use its handoff for exact verification boundaries; begin the next major development assignment from Goal 2 above, not by re-running this historical scope.
 
 > Continue `anshbalusa-ui/itchathon` from the reviewed foundation consolidation PR/head. Refresh main and the integration head, preserve all existing work and use a new dedicated branch/worktree. Read the consolidation/architecture/roadmap and current `BodyCaptureModel`/`BodyScanCameraStatus` before editing.
 >

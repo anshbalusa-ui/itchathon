@@ -4,6 +4,9 @@ import { GarmentDrawing } from './components/GarmentDrawing';
 import { GarmentViewer } from './components/GarmentViewer';
 import { DevelopmentEditor, type SpecificationExport } from './components/DevelopmentEditor';
 import { PatternDrawing } from './components/PatternDrawing';
+import { PublicationPanel } from './components/PublicationPanel';
+import { ExperimentPanel } from './components/ExperimentPanel';
+import { experimentSourceKey, type ExperimentalInspection } from './domain/experiments';
 import { loadLibrary } from './domain/library';
 import { exportPackage, readPackage } from './domain/packages';
 import { applyDraft, createProject, currentRevision, draftOf, forkImported, isDirty, restoreRevision, upgradeProject } from './domain/projects';
@@ -62,6 +65,7 @@ export function App() {
   const [createTemplate, setCreateTemplate] = useState<'legacy' | 'parametric'>('parametric');
   const [formInvalid, setFormInvalid] = useState(false);
   const [focusedPom, setFocusedPom] = useState<MeasurementId>('bodyLength');
+  const [inspection, setInspection] = useState<ExperimentalInspection | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const createInput = useRef<HTMLInputElement>(null);
@@ -279,6 +283,8 @@ export function App() {
   const selectedModel = library?.catalog.fitModels.find(model => model.id === draft?.fitModelRevisionId);
   const revisionNumber = document && revision ? document.revisions.findIndex(item => item.id === revision.id) + 1 : 0;
   const controlsDisabled = !!busy;
+  const activeInspection = inspection && previewRevision?.schemaVersion === 2 && selectedSizeId && selectedModel
+    && inspection.sourceKey === experimentSourceKey(previewRevision, selectedSizeId, selectedModel.id) ? inspection : null;
 
   return <>
     <a className="skip-link" href="#main">Skip to workspace</a>
@@ -365,12 +371,13 @@ export function App() {
           </aside>
           <section className={`design-canvas${previewRevision.schemaVersion === 2 ? ' parametric-layout' : ''}`} aria-label="Garment design workspace">
             <div className="canvas-toolbar"><span className="canvas-title">{draft.garmentName || 'Untitled garment'}</span><div className="segmented-control" role="group" aria-label="Preview layout">{(['split', '2d', '3d'] as PreviewView[]).map(view => <button key={view} aria-pressed={draft.previewView === view} onClick={() => updateDraft({ previewView: view })} disabled={controlsDisabled}>{view === 'split' ? '2D + 3D' : view.toUpperCase()}</button>)}</div></div>
-            {previewRevision.schemaVersion === 2 && <DevelopmentEditor key={document.project.id} revision={previewRevision} acknowledgedRevisionId={document.project.revisionId} history={document.revisions} selectedSizeId={selectedSizeId!} unit={draft.displayUnit ?? 'cm'} comparison={draft.comparison ?? null} focusedPom={focusedPom} disabled={controlsDisabled} onChange={updateDraft} onPomFocus={focusMeasurement} onInvalidChange={setFormInvalid} onRestore={id => requestRevision('restore', id)} onExport={kind => void exportSpecifications(kind)} />}
+            {previewRevision.schemaVersion === 2 && <DevelopmentEditor key={document.project.id} revision={previewRevision} acknowledgedRevisionId={document.project.revisionId} history={document.revisions} selectedSizeId={selectedSizeId!} unit={draft.displayUnit ?? 'cm'} comparison={draft.comparison ?? null} focusedPom={focusedPom} disabled={controlsDisabled} publication={revision?.schemaVersion === 2 ? <PublicationPanel library={library} revision={revision} sizeId={selectedSizeId!} modelId={selectedModel.id} unsaved={dirty} disabled={controlsDisabled} onDownload={downloadBlob} /> : null} experiments={revision?.schemaVersion === 2 ? <ExperimentPanel library={library} revision={revision} sizeId={selectedSizeId!} modelId={selectedModel.id} unsaved={dirty} disabled={controlsDisabled} onDownload={downloadBlob} onInspect={setInspection} /> : null} onChange={updateDraft} onPomFocus={focusMeasurement} onInvalidChange={setFormInvalid} onRestore={id => requestRevision('restore', id)} onExport={kind => void exportSpecifications(kind)} />}
+            {inspection && !activeInspection && <p className="inline-warning" role="status">The imported experiment does not match the current draft. The illustrative garment is shown instead.</p>}
             <div className={`preview-grid ${draft.previewView}`}>
               {draft.previewView !== '3d' && (previewRevision.schemaVersion === 1 ? <GarmentDrawing revision={previewRevision} /> : <PatternDrawing revision={previewRevision} selectedSizeId={selectedSizeId!} view={draft.patternView ?? 'front'} unit={draft.displayUnit ?? 'cm'} focusedPom={focusedPom} comparison={comparisonGeometry} onView={patternView => updateDraft({ patternView })} onMeasurement={dragMeasurement} disabled={controlsDisabled} />)}
-              {draft.previewView !== '2d' && <GarmentViewer revision={previewRevision} model={selectedModel} meshes={library.meshes} selectedSizeId={selectedSizeId} comparison={comparisonGeometry} />}
+              {draft.previewView !== '2d' && <GarmentViewer revision={previewRevision} model={selectedModel} meshes={library.meshes} selectedSizeId={selectedSizeId} comparison={comparisonGeometry} experiment={activeInspection} />}
             </div>
-            <div className="preview-limits"><span className="status-dot" aria-hidden="true" /><p><strong>Illustrative preview.</strong> {previewRevision.schemaVersion === 2 ? 'The selected garment size is unchanged across fitting models. Generated patterns and dimensions are provisional authored specifications, not production-approved cutting files. No cloth drape, contact, pressure or fit prediction.' : 'The original shirt shell is adapted to each reference model, not a simulated size change. No cloth physics, collision-based fit, pressure or sizing prediction. The 2D outline is not cut-ready.'}</p></div>
+            <div className="preview-limits"><span className="status-dot" aria-hidden="true" /><p><strong>{activeInspection ? 'Experimental contact component.' : 'Illustrative preview.'}</strong> {activeInspection ? 'One unsewn panel from the exact saved specification, inspected on its declared authored reference. This is not assembled garment simulation, cloth drape, pressure or a fit prediction.' : previewRevision.schemaVersion === 2 ? 'The selected garment size is unchanged across fitting models. Generated patterns and dimensions are provisional authored specifications, not production-approved cutting files. No cloth drape, contact, pressure or fit prediction.' : 'The original shirt shell is adapted to each reference model, not a simulated size change. No cloth physics, collision-based fit, pressure or sizing prediction. The 2D outline is not cut-ready.'}</p></div>
           </section>
         </div>
       </>}

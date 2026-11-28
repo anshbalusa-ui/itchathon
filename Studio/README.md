@@ -37,6 +37,56 @@ npm run preview -- --port 4173
 9. **Specification exports** saves the valid draft first, then downloads CSV for all sizes, structured JSON, or the selected size's SVG pattern sheet with explicit millimeter dimensions and a 1:1 viewBox. SVG screen zoom does not affect exported coordinates. These are preliminary specifications, not factory-approved cutting files.
 10. **Export package** downloads a self-contained `.onyou.json` backup including the complete supported editable history and permitted assets. **Import project** validates and creates a separate project; it never overwrites an unrelated project. V1 packages remain supported without inventing historical measurements.
 
+## Transfer an illustrative preview to On You
+
+1. Save a parametric garment revision and select its size and **Fit Model A/B**.
+2. Open **Consumer preview**, enter the public brand/product names and rights declaration, and approve the exact displayed revision and size. Keep the generated Brand ID if you want a stable local identity. This is a publisher declaration, not independent rights verification.
+3. **Export consumer preview** downloads one `.onyougarment` file. It contains the actual selected mesh, visual color, public identity, source/integrity metadata, and the exact nonpersonal reference pose. It excludes private patterns, specifications, tolerances, grading, other sizes and history.
+4. Transfer via Files (for example AirDrop or a local Files location), then open native **Closet → Published garments → Import published garment**. Imported records reopen separately from camera scans. **Source and integrity** shows full IDs and digests; import errors leave prior records intact.
+
+This is local file transfer, not marketplace publication. It does not upload anything, alter the selected garment size to match a body, or place a garment on a personal scan. The two authored references can intersect illustrative geometry.
+
+## Offline contact experiment
+
+Select the saved garment, size and authored reference. In **Offline experiments**, export the input at the desired resolution. The input contains private pattern/specification data: it is not the shareable consumer package.
+
+From the repository root, set up an isolated Python 3.11 environment and run:
+
+```sh
+python3.11 -m venv /tmp/onyou-research
+/tmp/onyou-research/bin/python -m pip install -r Tools/GarmentSimulationFeasibility/requirements.txt
+/tmp/onyou-research/bin/python Tools/GarmentSimulationFeasibility/run.py \
+  --input /path/to/downloaded.simulation-input.json --output /tmp/onyou-contact.json
+```
+
+Import the exact input JSON, `/tmp/onyou-contact.run.json` and `/tmp/onyou-contact.json` together in the same panel. The 3D viewer can toggle the unsewn experimental front panel and the existing illustrative shirt without resetting the camera. A changed design, size, material contract or reference cannot claim the previous result. Imported result inspection is session-local; keep the files for reinspection. Failed and unsupported results cannot supply rendered geometry.
+
+IPC Toolkit 1.3.1 tests a **rigid panel sweep against the authored body**. The seam graph and rest meshes are inspectable inputs, not a sewn solve. It does not model drape, gravity, mechanical fabric response or fit. See the [solver and dependency review](../Tools/GarmentSimulationFeasibility/LICENSE_REVIEW.txt).
+
+## Experimental fabric layout (offline)
+
+From `Studio/`, create a new output directory by running:
+
+```sh
+npm run marker -- --authored-example /tmp/onyou-marker-example
+npm run marker -- ./project.onyou.json ./order.json /tmp/onyou-my-marker
+```
+
+The first command uses maintained authored Base and Roomy sizes. The second reads the complete validated authoring backup plus a version-1 order:
+
+```json
+{
+  "schemaVersion": 1,
+  "garmentRevisionId": "<exact saved revision UUID>",
+  "materialGroup": "main",
+  "usableWidthM": 1.45,
+  "spacingM": 0.012,
+  "order": [{ "sizeId": "<size UUID in that revision>", "quantity": 2 }]
+}
+```
+
+Read the revision ID and size IDs from the specification JSON. Run separately for `rib`. The CLI preserves full cutting boundaries, handed piece identity and directed grain, and writes a revisioned JSON measurement report and millimeter SVG of placed pieces. Too-wide pieces are listed in an explicitly incomplete report (exit 2); invalid orders exit 1. The output directory must not exist. No cut-on-fold, other orientations, fabric defects or optimality claims. This is not manufacturing approval.
+
 ## Storage and recovery
 
 Projects, immutable garment revisions and referenced mesh bytes are transactionally stored in IndexedDB. A failed write leaves the previous acknowledged record intact. Concurrent changes from another tab are rejected rather than silently overwriting newer work; reopen the project before continuing from that newer save. No in-memory fallback is presented as a durable save.
@@ -57,7 +107,7 @@ An import error does not change the open or saved project. A storage error leave
 - Packages retain the original six catalog assets once and compact generated patterns/specifications, not one mesh payload per size/edit. Limits remain 12 MiB per package, 3 MiB per mesh, 100 garment revisions, and eight sizes; the byte limit may be reached before those count limits.
 - Only maintained template/generator versions and catalog assets are accepted. No arbitrary GLB/SVG/CAD import, imported scripts or network resource loading. Unsupported versions, modified geometry, inconsistent grades and bad hashes are rejected.
 
-**Provisional, not manufacturing approved.** The construction has not received designer/toile approval. Shoulder slope, chest-line placement, cap ease and neckband stretch are authored assumptions, not fabric measurements. The non-isometric 3D mapping preserves the supported POM definitions but does not preserve every seam's spatial length or solve cloth contact. Some valid 2D constructions cannot be positioned in the supported preview pose and produce an explicit preview error without resizing the garment. Model intersections, fit, material response and physical grading remain unverified. No consumer body measurements, personal scans, pressure/tension, fit recommendations, DXF/AAMA/ASTM, tech packs, nesting or factory-readiness claims.
+**Provisional, not manufacturing approved.** The construction has not received designer/toile approval. Shoulder slope, chest-line placement, cap ease and neckband stretch are authored assumptions, not fabric measurements. The non-isometric 3D mapping preserves the supported POM definitions but does not preserve every seam's spatial length or solve cloth contact. Some valid 2D constructions cannot be positioned in the supported preview pose and produce an explicit preview error without resizing the garment. Model intersections, fit, material response and physical grading remain unverified. No consumer body measurements, personal scans, pressure/tension, fit recommendations, DXF/AAMA/ASTM, tech packs, production nesting or factory-readiness claims.
 
 ## Asset rights and reproducibility
 
@@ -73,6 +123,8 @@ The converter is under `Studio/scripts/`; it does not replace or modify the nati
 
 The new `src/patterns/template.json` is an original CC0 provisional construction, with a pinned source hash and generator version. This source license does not relicense a designer's project. Generated pattern/spec records preserve provenance; derived preview meshes are safely regenerated by the maintained adapter. No new third-party body assets or statistical datasets are added.
 
+Pinned runtime dependency notices, including the BSD-3-Clause constrained triangulator poly2tri 1.5.0, ship with the application in `THIRD_PARTY_NOTICES.txt`. No solver binaries, restricted model weights or proprietary manufacturing examples are distributed.
+
 ## Focused verification
 
 ```sh
@@ -83,6 +135,8 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-The focused cases cover legacy regressions plus numerical POM isolation, seam correspondence, actual allowances, unit conversion, grading, V1 upgrade, append-only restoration, import integrity and failure recovery. Browser journeys use the production app, actual WebGL geometry, downloads and IndexedDB; only failures are injected, not successful saves. Pixel changes are rendering evidence, not physical accuracy.
+The focused cases also cover panel meshing, oriented seam sampling, material and result admission, public-package tampering/cross-language identities and bounded marker layout. Browser journeys use the production app, actual WebGL geometry, downloads and IndexedDB; only failures are injected. Set `ONYOU_RESEARCH_PYTHON=/tmp/onyou-research/bin/python` to run the real offline IPC browser journey; it explicitly skips without the installed solver environment.
 
 See [`Docs/ONYOU_STUDIO_GARMENT_DEVELOPMENT.md`](../Docs/ONYOU_STUDIO_GARMENT_DEVELOPMENT.md) for construction equations, provisional assumptions, migration/export semantics and the actual Goal 3 verification receipt. The historical [Goal 2 receipt](../Docs/ONYOU_STUDIO_FOUNDATION.md) is retained; native Goal 1 tests are not Studio evidence.
+
+See the [unified candidate handoff](../Docs/ONYOU_NEXT_GENERATION_PLATFORM.md) for cross-product, simulation, manufacturing and research verification, with exact limitations.
