@@ -32,6 +32,14 @@ struct ClosetView: View {
         Button("Add clothes", systemImage: "plus") { adding = true }
           .accessibilityIdentifier("closet.add.toolbar")
       }
+      ToolbarItem(placement: .primaryAction) {
+        NavigationLink {
+          BrandGarmentView()
+        } label: {
+          Label("Published garments", systemImage: "shippingbox")
+        }
+        .accessibilityIdentifier("closet.publishedGarments")
+      }
     }
     .sheet(isPresented: $adding) { NavigationStack { AddGarmentView(store: store) } }
     .alert("Closet", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {

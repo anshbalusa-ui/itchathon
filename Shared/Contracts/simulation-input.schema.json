@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.onyou.studio/simulation-input.schema.json",
+  "title": "Simulation input", "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "id", "status", "scope", "source", "units", "resolutionM", "specification", "size", "pattern", "material", "panels", "seams", "reference", "limitations"],
+  "properties": {
+    "schemaVersion": { "const": 1 }, "id": { "type": "string", "format": "uuid" }, "status": { "const": "ready" }, "scope": { "const": "panel-contact-experiment" }, "units": { "const": "m" }, "resolutionM": { "type": "number", "minimum": 0.005, "maximum": 0.1 },
+    "source": { "type": "object", "additionalProperties": false, "required": ["garmentId", "revisionId", "specificationId", "specificationRevisionId", "patternId", "patternRevisionId", "meshGeneratorVersion", "sizeId", "modelId", "modelRevisionId", "materialId", "materialRevision", "solver", "solverCapabilities", "hashes"], "properties": {
+      "garmentId": { "type": "string", "format": "uuid" }, "revisionId": { "type": "string", "format": "uuid" }, "specificationId": { "type": "string", "format": "uuid" }, "specificationRevisionId": { "type": "string", "format": "uuid" }, "patternId": { "type": "string", "format": "uuid" }, "patternRevisionId": { "type": "string", "format": "uuid" }, "meshGeneratorVersion": { "const": "studio-panel-mesh-v1" }, "sizeId": { "type": "string", "format": "uuid" }, "modelId": { "type": "string", "format": "uuid" }, "modelRevisionId": { "type": "string", "format": "uuid" }, "materialId": { "type": "string", "format": "uuid" }, "materialRevision": { "type": "integer", "minimum": 1 }, "solver": { "const": "ipc-toolkit-1.3.1" }, "solverCapabilities": { "type": "array", "const": ["triangle-mesh-contact"] },
+      "hashes": { "type": "object", "additionalProperties": false, "required": ["specification", "pattern", "size", "material", "model", "mesh", "input"], "properties": { "specification": { "$ref": "#/definitions/hash" }, "pattern": { "$ref": "#/definitions/hash" }, "size": { "$ref": "#/definitions/hash" }, "material": { "$ref": "#/definitions/hash" }, "model": { "$ref": "#/definitions/hash" }, "mesh": { "$ref": "#/definitions/hash" }, "input": { "$ref": "#/definitions/hash" } } }
+    } },
+    "specification": { "$ref": "garment-specification.schema.json" },
+    "size": { "type": "object", "additionalProperties": false, "required": ["id", "label", "specification"], "properties": { "id": { "type": "string", "format": "uuid" }, "label": { "type": "string", "minLength": 1, "maxLength": 24 }, "specification": { "$ref": "garment-specification.schema.json" } } },
+    "pattern": { "$ref": "pattern-definition.schema.json" },
+    "material": { "$ref": "material-revision.schema.json" },
+    "panels": { "type": "array", "minItems": 5, "maxItems": 5, "items": { "$ref": "#/definitions/panel" } },
+    "seams": { "type": "array", "minItems": 15, "maxItems": 15, "items": { "$ref": "#/definitions/seam" } },
+    "reference": { "type": "object", "additionalProperties": false, "required": ["modelId", "modelRevision", "bodyAssetDescriptor", "body", "sourceSha256", "poseId"], "properties": {
+      "modelId": { "type": "string", "format": "uuid" }, "modelRevision": { "$ref": "fit-model-revision.schema.json" }, "bodyAssetDescriptor": { "$ref": "mesh-asset-descriptor.schema.json" },
+      "body": { "type": "object", "additionalProperties": false, "required": ["vertices", "triangles"], "properties": { "vertices": { "type": "array", "minItems": 3, "maxItems": 50000, "items": { "$ref": "#/definitions/vec3" } }, "triangles": { "type": "array", "minItems": 3, "maxItems": 300000, "items": { "type": "integer", "minimum": 0 } } } },
+      "sourceSha256": { "$ref": "#/definitions/hash" }, "poseId": { "type": "string", "minLength": 1 }
+    } },
+    "limitations": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+  },
+  "definitions": {
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "vec3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+    "seam": { "type": "object", "additionalProperties": false, "required": ["id", "relationship", "orientation", "ratio", "lengthA", "lengthB", "restLengthA", "restLengthB", "toleranceM", "samples"], "properties": { "id": { "type": "string", "minLength": 1 }, "relationship": { "enum": ["equal-length", "sleeve-cap-ease", "neckband-stretch"] }, "orientation": { "enum": ["opposed", "aligned"] }, "ratio": { "type": "number", "exclusiveMinimum": 0 }, "lengthA": { "type": "number", "exclusiveMinimum": 0 }, "lengthB": { "type": "number", "exclusiveMinimum": 0 }, "restLengthA": { "type": "number", "exclusiveMinimum": 0 }, "restLengthB": { "type": "number", "exclusiveMinimum": 0 }, "toleranceM": { "type": "number", "minimum": 0 }, "samples": { "type": "array", "minItems": 2, "items": { "type": "object", "additionalProperties": false, "required": ["a", "b", "normalizedArclength"], "properties": { "a": { "$ref": "#/definitions/seamPoint" }, "b": { "$ref": "#/definitions/seamPoint" }, "normalizedArclength": { "type": "number", "minimum": 0, "maximum": 1 } } } } } },
+    "seamPoint": { "type": "object", "additionalProperties": false, "required": ["pieceId", "point", "boundary"], "properties": { "pieceId": { "type": "string" }, "point": { "$ref": "#/definitions/vec3" }, "boundary": { "type": "object", "additionalProperties": false, "required": ["edgeId", "fromVertexId", "toVertexId", "weight"], "properties": { "edgeId": { "type": "string", "minLength": 1 }, "fromVertexId": { "type": "string", "minLength": 1 }, "toVertexId": { "type": "string", "minLength": 1 }, "weight": { "type": "number", "minimum": 0, "maximum": 1 } } } } },
+    "panel": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pieceId", "vertices", "triangles", "vertexIds", "boundaryEdges", "grainline", "cutQuantity", "materialGroup", "notches", "fold", "source", "units"],
+      "properties": {
+        "pieceId": { "type": "string", "minLength": 1 },
+        "vertices": { "type": "array", "minItems": 3, "maxItems": 50000, "items": { "$ref": "#/definitions/vec3" } },
+        "triangles": { "type": "array", "minItems": 1, "maxItems": 100000, "items": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "integer", "minimum": 0 } } },
+        "vertexIds": { "type": "array", "minItems": 3, "maxItems": 50000, "items": { "type": "string", "minLength": 1 } },
+        "boundaryEdges": { "type": "array", "minItems": 3, "items": { "type": "object", "additionalProperties": false, "required": ["id", "edgeId", "from", "to", "role"], "properties": { "id": { "type": "string", "minLength": 1 }, "edgeId": { "type": "string", "minLength": 1 }, "from": { "type": "integer", "minimum": 0 }, "to": { "type": "integer", "minimum": 0 }, "role": { "type": "string", "minLength": 1 } } } },
+        "grainline": { "type": "object", "additionalProperties": false, "required": ["from", "to"], "properties": { "from": { "$ref": "#/definitions/vec2" }, "to": { "$ref": "#/definitions/vec2" } } },
+        "cutQuantity": { "type": "integer", "minimum": 1 },
+        "materialGroup": { "enum": ["main", "rib"] },
+        "notches": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["id", "edgeId", "t", "kind"], "properties": { "id": { "type": "string", "minLength": 1 }, "edgeId": { "type": "string", "minLength": 1 }, "t": { "type": "number", "minimum": 0, "maximum": 1 }, "kind": { "enum": ["single", "double"] } } } },
+        "fold": { "oneOf": [{ "type": "null" }, { "type": "object", "additionalProperties": false, "required": ["edgeIds", "instruction"], "properties": { "edgeIds": { "type": "array", "items": { "type": "string" } }, "instruction": { "type": "string", "minLength": 1 }, "line": { "type": "object", "additionalProperties": false, "required": ["id", "from", "to"], "properties": { "id": { "type": "string", "minLength": 1 }, "from": { "$ref": "#/definitions/vec2" }, "to": { "$ref": "#/definitions/vec2" } } } } }] },
+        "source": { "type": "object", "additionalProperties": false, "required": ["patternId", "pieceId", "topologyVersion"], "properties": { "patternId": { "type": "string", "format": "uuid" }, "pieceId": { "type": "string", "minLength": 1 }, "topologyVersion": { "type": "string", "minLength": 1 } } },
+        "units": { "const": "m" }
+      }
+    },
+    "vec2": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } }
+  }
+}

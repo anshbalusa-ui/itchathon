@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.onyou.studio/material-revision.schema.json",
+  "title": "Experimental material revision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "revision", "name", "visual", "mechanics", "units", "source"],
+  "properties": {
+    "schemaVersion": { "const": 1 }, "id": { "type": "string", "format": "uuid" }, "revision": { "type": "integer", "minimum": 1 }, "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "visual": { "type": "object", "additionalProperties": false, "required": ["color"], "properties": { "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" } } },
+    "mechanics": { "type": "object", "additionalProperties": false, "required": ["arealDensityKgM2", "thicknessM", "tensileWarpNM", "tensileWeftNM", "shearNM", "bendingRigidityNm", "dampingPerS", "frictionCoefficient", "provenance", "calibration", "solverMapping"], "properties": {
+      "arealDensityKgM2": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "thicknessM": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "tensileWarpNM": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "tensileWeftNM": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "shearNM": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "bendingRigidityNm": { "type": ["number", "null"], "minimum": 0 }, "dampingPerS": { "type": ["number", "null"], "minimum": 0 }, "frictionCoefficient": { "type": ["number", "null"], "minimum": 0 },
+      "provenance": { "enum": ["authored-experimental", "unknown"] }, "calibration": { "type": ["string", "null"], "maxLength": 500 }, "solverMapping": { "enum": ["ipc-contact-only", "unsupported"] }
+    } },
+    "units": { "const": "SI" }, "source": { "type": "object", "additionalProperties": false, "required": ["kind", "note"], "properties": { "kind": { "const": "authored-synthetic-placeholder" }, "note": { "type": "string", "minLength": 1, "maxLength": 500 } } }
+  }
+}

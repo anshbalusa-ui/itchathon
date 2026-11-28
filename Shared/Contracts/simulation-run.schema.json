@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#", "$id": "https://schemas.onyou.studio/simulation-run.schema.json", "title": "Simulation run", "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "id", "inputId", "inputHash", "solver", "solverVersion", "settings", "status", "startedAt", "finishedAt", "exitCode", "log", "outputHash"],
+  "properties": {
+    "schemaVersion": { "const": 1 }, "id": { "type": "string", "format": "uuid" }, "inputId": { "type": "string", "format": "uuid" }, "inputHash": { "$ref": "#/definitions/hash" }, "solver": { "const": "ipc-toolkit-1.3.1" }, "solverVersion": { "const": "1.3.1" },
+    "settings": { "type": "object", "additionalProperties": false, "required": ["experiment", "panelPieceId", "initialClearanceM", "penetrationTargetM", "minimumSeparationM", "initialTranslation", "targetTranslation", "dynamicVertexCount", "referenceVertexCount", "collisionFilter", "broadPhase", "narrowPhase", "resultConfiguration"], "properties": {
+      "experiment": { "const": "single-panel-linear-sweep-ccd-v1" }, "panelPieceId": { "type": "string", "minLength": 1 }, "initialClearanceM": { "type": "number", "exclusiveMinimum": 0 }, "penetrationTargetM": { "type": "number", "exclusiveMinimum": 0 }, "minimumSeparationM": { "type": "number", "exclusiveMinimum": 0 },
+      "initialTranslation": { "$ref": "#/definitions/vec3" }, "targetTranslation": { "$ref": "#/definitions/vec3" }, "dynamicVertexCount": { "type": "integer", "minimum": 3 }, "referenceVertexCount": { "type": "integer", "minimum": 3 }, "collisionFilter": { "const": "panel-reference-only" }, "broadPhase": { "const": "HASH_GRID" }, "narrowPhase": { "const": "TIGHT_INCLUSION" }, "resultConfiguration": { "const": "maximal-collision-free-prefix" }
+    } },
+    "status": { "enum": ["completed", "failed", "unsupported", "canceled"] }, "startedAt": { "type": "string", "format": "date-time" }, "finishedAt": { "type": "string", "format": "date-time" }, "exitCode": { "type": ["integer", "null"] }, "log": { "type": "string", "maxLength": 200000 }, "outputHash": { "type": ["string", "null"], "$ref": "#/definitions/hash" }
+  },
+  "definitions": { "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "vec3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } } }

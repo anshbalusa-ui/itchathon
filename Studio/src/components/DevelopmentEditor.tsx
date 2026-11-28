@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import type { GarmentRevision, ParametricGarmentRevision, ProjectDraft } from '../domain/types';
 import type { ComparisonSelection, DevelopmentState, DisplayUnit, MeasurementId } from '../domain/development-types';
 import { addSize, removeSize, renameSize, setBaseSize, setGradeDelta, setMeasurement, setTolerance } from '../domain/development';
@@ -10,6 +10,8 @@ export type SpecificationExport = 'csv' | 'json' | 'svg';
 const TABS = [
   { id: 'specifications', label: 'Measurements' }, { id: 'sizes', label: 'Size chart & grading' },
   { id: 'comparison', label: 'Compare & history' }, { id: 'exports', label: 'Specification exports' },
+  { id: 'publication', label: 'Consumer preview' },
+  { id: 'experiments', label: 'Offline experiments' },
 ] as const;
 
 function NumericField({ label, valueM, unit, onCommit, onProblem, problemKey, resetKey, onFocus, optional = false, disabled = false, minimumM, maximumM }: {
@@ -57,6 +59,8 @@ export interface DevelopmentEditorProps {
   comparison: ComparisonSelection | null;
   focusedPom: MeasurementId;
   disabled: boolean;
+  publication: ReactNode;
+  experiments: ReactNode;
   onChange: (update: Partial<ProjectDraft>) => void;
   onPomFocus: (id: MeasurementId) => void;
   onInvalidChange: (invalid: boolean) => void;
@@ -64,7 +68,7 @@ export interface DevelopmentEditorProps {
   onExport: (kind: SpecificationExport) => void;
 }
 
-export function DevelopmentEditor({ revision, acknowledgedRevisionId, history, selectedSizeId, unit, comparison, focusedPom, disabled, onChange, onPomFocus, onInvalidChange, onRestore, onExport }: DevelopmentEditorProps) {
+export function DevelopmentEditor({ revision, acknowledgedRevisionId, history, selectedSizeId, unit, comparison, focusedPom, disabled, publication, experiments, onChange, onPomFocus, onInvalidChange, onRestore, onExport }: DevelopmentEditorProps) {
   const [tab, setTab] = useState<typeof TABS[number]['id']>('specifications');
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [operationError, setOperationError] = useState<string | null>(null);
@@ -162,5 +166,7 @@ export function DevelopmentEditor({ revision, acknowledgedRevisionId, history, s
       <div className="specification-export-actions"><button disabled={disabled || Object.keys(problems).length > 0} onClick={() => onExport('csv')}>Export specification CSV</button><button disabled={disabled || Object.keys(problems).length > 0} onClick={() => onExport('json')}>Export specification JSON</button><button disabled={disabled || Object.keys(problems).length > 0} onClick={() => onExport('svg')}>Export pattern SVG</button></div>
       <p className="development-help">Provisional construction requiring designer review and physical sampling. Not production-approved, DXF/AAMA/ASTM CAD, a complete tech pack, or an optimized fabric marker.</p>
     </div>
+    <div id={`${instanceId}-panel-publication`} role="tabpanel" aria-labelledby={`${instanceId}-tab-publication`} hidden={tab !== 'publication'}>{publication}</div>
+    <div id={`${instanceId}-panel-experiments`} role="tabpanel" aria-labelledby={`${instanceId}-tab-experiments`} hidden={tab !== 'experiments'}>{experiments}</div>
   </section>;
 }

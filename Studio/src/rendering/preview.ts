@@ -4,6 +4,7 @@ import type { AdmittedMesh, FitModelRevision, GarmentRevision, MeshData } from '
 import type { DerivedGarmentMesh, GarmentSpecification, PatternDefinition } from '../domain/development-types';
 import { generateGarmentMesh } from '../patterns/preview';
 import { POMS } from '../patterns/generator';
+import { admitExchangeMesh } from '../domain/exchange-mesh';
 
 export interface PreviewModelGeometry {
   body: BufferGeometry;
@@ -28,6 +29,11 @@ function bufferGeometry(mesh: MeshData): BufferGeometry {
   result.setIndex(new Uint32BufferAttribute(mesh.indices, 1));
   result.computeBoundingSphere();
   return result;
+}
+
+/** Offline result adapter. Coordinates are already canonical world meters. */
+export function createExperimentalGeometry(mesh: MeshData): BufferGeometry {
+  return bufferGeometry(admitExchangeMesh(mesh));
 }
 
 export function createModelGeometry(model: FitModelRevision, meshes: ReadonlyMap<string, AdmittedMesh>): PreviewModelGeometry {
