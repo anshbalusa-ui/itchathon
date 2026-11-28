@@ -13,7 +13,7 @@ import type { PublicationApproval, PublishedGarmentPackage } from './types';
 
 const ajv = new Ajv({ allErrors: false, strict: true });
 addFormats(ajv);
-const validateSchema = ajv.compile(schema);
+const validateSchema = ajv.compile<PublishedGarmentPackage>(schema);
 function safeName(value: string, label: string): string {
   if (value !== value.trim() || !value.length || value.length > 100 || /[\u0000-\u001f\u007f]/u.test(value)) throw new TypeError(`${label} must be a trimmed, nonempty name without control characters.`);
   return value;
@@ -25,7 +25,7 @@ export function referencePlacement(heightM: number): number[] {
 export async function validatePublishedGarment(input: unknown, library: Library): Promise<PublishedGarmentPackage> {
   if (utf8Length(JSON.stringify(input)) > MAX_PUBLICATION_BYTES) throw new TypeError('Consumer publication exceeds the 8 MiB limit.');
   if (!validateSchema(input)) throw new TypeError(`Unsupported consumer publication: ${ajv.errorsText(validateSchema.errors, { separator: '; ' })}`);
-  const record = input as PublishedGarmentPackage;
+  const record = input;
   safeName(record.brand.name, 'Brand'); safeName(record.product.name, 'Product'); safeName(record.size.label, 'Size');
   if (record.approval.notice !== record.approval.notice.trim() || /[\u0000-\u001f\u007f]/u.test(record.approval.notice)) throw new TypeError('The rights declaration contains unsupported text.');
   if (Date.parse(record.approval.approvedAt) > Date.parse(record.createdAt)) throw new TypeError('Approval cannot occur after the publication timestamp.');

@@ -142,7 +142,7 @@ enum PublishedGarmentPackage1 {
             sizeID: uuid(size["id"])!, sizeLabel: sizeLabel, sizeSpecificationRevisionID: uuid(size["specificationRevisionId"])!,
             sourceName: sourceName, packageBytes: bytes, geometryID: uuid(geometry["id"])!,
             geometrySHA256: fullHash, surfaceSHA256: declaredSurfaceHash,
-            vertices: mesh.vertices, indices: mesh.indices, color: color(colorHex), reference: body, baseGarment: shorts,
+            vertices: mesh.vertices, indices: mesh.indices, baseGarment: shorts, color: color(colorHex), reference: body,
             referenceModelID: uuid(model["modelRevisionId"])!, referenceName: model["name"] as! String,
             referenceSourceSHA256: model["sourceSha256"] as! String,
             bodySurfaceSHA256: model["bodySurfaceSha256"] as! String, baseGarmentSurfaceSHA256: model["baseGarmentSurfaceSha256"] as! String,
@@ -236,13 +236,13 @@ enum PublishedGarmentPackage1 {
     private static func surfaceHash(_ mesh: RendererMesh) -> String {
         surfaceHash(vertices: mesh.vertices, indices: mesh.indices)
     }
-    private static func surfaceHash(vertices: [RendererVertex], indices: [UInt32]) -> String {
+    private static func surfaceHash<Index: BinaryInteger>(vertices: [RendererVertex], indices: [Index]) -> String {
         hex(SHA256.hash(data: surfaceBytes(vertices: vertices, indices: indices)))
     }
     private static let hexDigits = Array("0123456789abcdef")
     private static func hex(_ digest: SHA256.Digest) -> String {
         var value = ""
-        value.reserveCapacity(digest.count * 2)
+        value.reserveCapacity(64)
         for byte in digest {
             value.append(hexDigits[Int(byte >> 4)])
             value.append(hexDigits[Int(byte & 0x0f)])
@@ -328,9 +328,9 @@ final class BrandGarmentStore {
     private let root: URL
     private let indexURL: URL
     private static let maximumPackages = 100
+    private static let maximumPackageBytes = 8 * 1_048_576
     private static let maximumStoredBytes = 64 * 1_048_576
     private static let maximumIndexBytes = 64 * 1_024
-
     init(root: URL? = nil) {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OnYouBrandGarments", isDirectory: true)
         self.root = base; self.indexURL = base.appendingPathComponent("index.plist")
@@ -355,19 +355,19 @@ final class BrandGarmentStore {
                 guard existing.packageBytes == bytes else { throw PublishedGarmentFailure.conflict }
                 error = nil; return
             }
-            let storedBytes = garments.reduce(0) { $0 + $1.packageBytes.count }
-            guard garments.count < Self.maximumPackages, storedBytes <= Self.maximumStoredBytes - bytes.count else { throw PublishedGarmentFailure.limit }
+            var entries = try indexEntries()
+            guard !entries.contains(where: { $0.publicationID == garment.publicationID }) else { throw PublishedGarmentFailure.conflict }
+            let storedBytes = try indexedPackageBytes(entries)
+            guard entries.count < Self.maximumPackages, storedBytes <= Self.maximumStoredBytes - bytes.count else { throw PublishedGarmentFailure.limit }
             let destination = root.appendingPathComponent(garment.localID.uuidString + ".onyougarment")
             let staging = root.appendingPathComponent(UUID().uuidString + ".tmp")
             temporary = staging
-            try bytes.write(to: staging, options: [.atomic, .completeFileProtection])
+            try bytes.write(to: staging, options: [.completeFileProtection])
             try FileManager.default.moveItem(at: staging, to: destination)
             temporary = nil
             staged = destination
             let reopened = try PublishedGarmentPackage1.decode(readPackage(at: destination), sourceName: sourceName)
             guard reopened.publicationID == garment.publicationID, reopened.packageBytes == bytes else { throw PublishedGarmentFailure.integrity }
-            var entries = try indexEntries()
-            guard entries.count < Self.maximumPackages else { throw PublishedGarmentFailure.limit }
             entries.append(Entry(localID: garment.localID, publicationID: garment.publicationID, filename: destination.lastPathComponent, sourceName: sourceName))
             try saveIndex(entries)
             garments.append(garment)
@@ -384,9 +384,14 @@ final class BrandGarmentStore {
 
     private func readPackage(at url: URL) throws -> Data {
         guard let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              fileSize >= 0, fileSize <= 8 * 1_048_576 else { throw PublishedGarmentFailure.limit }
-        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard bytes.count <= 8 * 1_048_576 else { throw PublishedGarmentFailure.limit }
+              fileSize >= 0, fileSize <= Self.maximumPackageBytes else { throw PublishedGarmentFailure.limit }
+        // Read a bounded snapshot even if a document provider changes the file
+        // after the size check. Never map/copy its unbounded current contents.
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let bytes = try handle.read(upToCount: fileSize + 1) ?? Data()
+        let trailing = try handle.read(upToCount: 1)
+        guard bytes.count == fileSize, trailing?.isEmpty ?? true else { throw PublishedGarmentFailure.integrity }
         return bytes
     }
 
@@ -400,6 +405,19 @@ final class BrandGarmentStore {
         guard entries.count <= Self.maximumPackages else { throw PublishedGarmentFailure.limit }
         return entries
     }
+    private func indexedPackageBytes(_ entries: [Entry]) throws -> Int {
+        var total = 0
+        for entry in entries {
+            guard entry.filename == entry.localID.uuidString + ".onyougarment" else { throw PublishedGarmentFailure.malformed }
+            let url = root.appendingPathComponent(entry.filename)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            guard let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  fileSize >= 0, fileSize <= Self.maximumPackageBytes,
+                  total <= Self.maximumStoredBytes - fileSize else { throw PublishedGarmentFailure.limit }
+            total += fileSize
+        }
+        return total
+    }
 
     private func saveIndex(_ entries: [Entry]) throws {
         guard entries.count <= Self.maximumPackages else { throw PublishedGarmentFailure.limit }
@@ -412,24 +430,40 @@ final class BrandGarmentStore {
         var loaded: [PublishedGarment] = []
         var invalidEntryFound = false
         var storedBytes = 0
-        for entry in try indexEntries() {
+        let entries = try indexEntries()
+        for entry in entries {
             do {
-                guard entry.filename == entry.localID.uuidString + ".onyougarment",
-                      entry.sourceName.count <= 100,
-                      entry.sourceName == entry.sourceName.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !entry.sourceName.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw PublishedGarmentFailure.malformed }
+                guard entry.filename == entry.localID.uuidString + ".onyougarment" else { throw PublishedGarmentFailure.malformed }
                 let url = root.appendingPathComponent(entry.filename)
                 let packageBytes = try readPackage(at: url)
-                guard loaded.count < Self.maximumPackages, storedBytes <= Self.maximumStoredBytes - packageBytes.count else { throw PublishedGarmentFailure.limit }
+                guard storedBytes <= Self.maximumStoredBytes - packageBytes.count else { throw PublishedGarmentFailure.limit }
+                storedBytes += packageBytes.count
+                guard entry.sourceName.utf16.count <= 100,
+                      entry.sourceName == entry.sourceName.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !entry.sourceName.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw PublishedGarmentFailure.malformed }
                 let decoded = try PublishedGarmentPackage1.decode(packageBytes, sourceName: entry.sourceName)
                 guard decoded.publicationID == entry.publicationID,
                       !loaded.contains(where: { $0.localID == entry.localID || $0.publicationID == entry.publicationID }) else { throw PublishedGarmentFailure.integrity }
                 loaded.append(Self.withLocalID(decoded, entry.localID))
-                storedBytes += packageBytes.count
             } catch { invalidEntryFound = true }
         }
+        cleanOrphans(referenced: Set(entries.map(\.filename)))
         garments = loaded
         if invalidEntryFound { error = "One or more saved brand packages failed verification and were not opened." }
+    }
+
+    private func cleanOrphans(referenced: Set<String>) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        for file in files {
+            let name = file.lastPathComponent
+            if name.hasSuffix(".tmp") {
+                try? FileManager.default.removeItem(at: file)
+            } else if name.hasSuffix(".onyougarment"),
+                      let id = UUID(uuidString: String(name.dropLast(".onyougarment".count))),
+                      id.uuidString + ".onyougarment" == name, !referenced.contains(name) {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
     }
 
     private static func withLocalID(_ garment: PublishedGarment, _ localID: UUID) -> PublishedGarment {
@@ -510,35 +544,44 @@ private struct PublishedGarmentDetailView: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            SceneView(scene: scene, options: [.allowsCameraControl, .autoenablesDefaultLighting])
-                .accessibilityLabel("Published garment on a nonpersonal reference body. Drag to orbit and pinch to zoom.")
-                .accessibilityIdentifier("brandGarment.scene")
-            Text("\(garment.brandName) · \(garment.productName) · size \(garment.sizeLabel)")
-                .font(.headline)
-            Text("\(garment.sourceSize) · revision \(garment.revisionID.uuidString)")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .accessibilityIdentifier("brandGarment.sourceRevision")
-            Text("Publication \(garment.publicationID.uuidString) · product \(garment.productID.uuidString)")
-                .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .accessibilityIdentifier("brandGarment.publicationIdentity")
-            Text("Size ID \(garment.sizeID.uuidString) · specification revision \(garment.sizeSpecificationRevisionID.uuidString)")
-                .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .accessibilityIdentifier("brandGarment.sizeIdentity")
-            Text("Reference \(garment.referenceName) · \(garment.referenceModelID.uuidString) · source \(garment.referenceSourceSHA256)")
-                .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .accessibilityIdentifier("brandGarment.referenceIdentity")
-            Text("Geometry \(garment.geometryID.uuidString) · package SHA-256 \(garment.geometrySHA256)")
-                .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .accessibilityIdentifier("brandGarment.packageHash")
-            Text("Surface SHA-256 \(garment.surfaceSHA256)")
-                .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .accessibilityIdentifier("brandGarment.surfaceHash")
-            Text("Illustrative preview on an authored nonpersonal reference. This is not a fit result for a personal scan.")
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        ScrollView {
+            VStack(spacing: 12) {
+                SceneView(scene: scene, options: [.allowsCameraControl, .autoenablesDefaultLighting])
+                    .frame(height: 360)
+                    .accessibilityLabel("Published garment on a nonpersonal reference body. Drag to orbit and pinch to zoom.")
+                    .accessibilityIdentifier("brandGarment.scene")
+                Text("\(garment.brandName) · size \(garment.sizeLabel)")
+                    .font(.headline)
+                Text("Revision \(garment.revisionID.uuidString.prefix(8)) · \(garment.referenceName)")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Illustrative preview on an authored nonpersonal reference. This is not a fit result for a personal scan.")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                DisclosureGroup("Source and integrity") {
+                    VStack(spacing: 12) {
+                        Text("\(garment.sourceSize) · revision \(garment.revisionID.uuidString)")
+                            .accessibilityIdentifier("brandGarment.sourceRevision")
+                        Text("Publication \(garment.publicationID.uuidString) · product \(garment.productID.uuidString)")
+                            .accessibilityIdentifier("brandGarment.publicationIdentity")
+                        Text("Size ID \(garment.sizeID.uuidString) · specification revision \(garment.sizeSpecificationRevisionID.uuidString)")
+                            .accessibilityIdentifier("brandGarment.sizeIdentity")
+                        Text("Reference \(garment.referenceName) · \(garment.referenceModelID.uuidString) · source \(garment.referenceSourceSHA256)")
+                            .accessibilityIdentifier("brandGarment.referenceIdentity")
+                        Text("Body surface SHA-256 \(garment.bodySurfaceSHA256) · base garment surface SHA-256 \(garment.baseGarmentSurfaceSHA256)")
+                            .accessibilityIdentifier("brandGarment.referenceSurfaces")
+                        Text("Geometry \(garment.geometryID.uuidString) · package SHA-256 \(garment.geometrySHA256)")
+                            .accessibilityIdentifier("brandGarment.packageHash")
+                        Text("Surface SHA-256 \(garment.surfaceSHA256)")
+                            .accessibilityIdentifier("brandGarment.surfaceHash")
+                    }
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).textSelection(.enabled)
+                    .padding(.top, 12)
+                }
+            }
+            .padding()
         }
-        .padding()
         .navigationTitle(garment.productName)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

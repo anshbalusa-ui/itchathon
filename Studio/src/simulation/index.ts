@@ -8,11 +8,13 @@ import simulationRunSchema from '../../../Shared/Contracts/simulation-run.schema
 import patternDefinitionSchema from '../../../Shared/Contracts/pattern-definition.schema.json';
 import fitModelRevisionSchema from '../../../Shared/Contracts/fit-model-revision.schema.json';
 import meshAssetDescriptorSchema from '../../../Shared/Contracts/mesh-asset-descriptor.schema.json';
-import { ShapeUtils, Vector2 } from 'three';
+import garmentRevisionSchema from '../../../Shared/Contracts/garment-revision.schema.json';
+import { meshPanel as meshPiece } from './mesh-panels';
 import type { GarmentSpecification, PatternDefinition, PatternPiece, SeamCorrespondence, SizeSet, Vec2 } from '../domain/development-types';
 import type { FitModelRevision, Library, MeshAssetDescriptor, ParametricGarmentRevision, UUID } from '../domain/types';
 import { validateDevelopment } from '../domain/development';
-import { pointOnEdge } from '../patterns/generator';
+import { validateModelInput, validateParametricRevision } from '../domain/validation';
+import { pointOnEdge, validatePattern } from '../patterns/generator';
 
 export type MaterialRevision = {
   schemaVersion: 1; id: UUID; revision: number; name: string; visual: { color: `#${string}` };
@@ -21,7 +23,7 @@ export type MaterialRevision = {
 };
 export type PanelMesh = { pieceId: string; vertices: [number, number, number][]; triangles: [number, number, number][]; vertexIds: string[]; boundaryEdges: { id: string; edgeId: string; from: number; to: number; role: string }[]; grainline: { from: Vec2; to: Vec2 }; cutQuantity: number; materialGroup: string; notches: PatternPiece['notches']; fold: PatternPiece['fold']; source: { patternId: UUID; pieceId: string; topologyVersion: string }; units: 'm' };
 export type BoundaryLocation = { edgeId: string; fromVertexId: string; toVertexId: string; weight: number };
-export type SeamConstraint = { id: string; relationship: SeamCorrespondence['relationship']; orientation: SeamCorrespondence['orientation']; ratio: number; lengthA: number; lengthB: number; restLengthA: number; restLengthB: number; toleranceM: number; samples: { a: { pieceId: string; point: [number, number, number]; boundary: BoundaryLocation }; b: { pieceId: string; point: [number, number, number]; boundary: BoundaryLocation }; normalizedArclength: number }[] };
+export type SeamConstraint = { id: string; relationship: SeamCorrespondence['relationship']; orientation: SeamCorrespondence['orientation']; ratio: number; lengthA: number; lengthB: number; restLengthA: number; restLengthB: number; toleranceM: number; discretizationToleranceM: number; samples: { a: { pieceId: string; point: [number, number, number]; boundary: BoundaryLocation }; b: { pieceId: string; point: [number, number, number]; boundary: BoundaryLocation }; normalizedArclength: number }[] };
 export type SimulationInput = {
   schemaVersion: 1; id: UUID; status: 'ready'; scope: 'panel-contact-experiment';
   source: { garmentId: UUID; revisionId: UUID; specificationId: UUID; specificationRevisionId: UUID; patternId: UUID; patternRevisionId: UUID; meshGeneratorVersion: 'studio-panel-mesh-v1'; sizeId: UUID; modelId: UUID; modelRevisionId: UUID; materialId: UUID; materialRevision: number; solver: 'ipc-toolkit-1.3.1'; solverCapabilities: ['triangle-mesh-contact']; hashes: { specification: string; pattern: string; size: string; material: string; model: string; mesh: string; input: string } };
@@ -29,8 +31,23 @@ export type SimulationInput = {
   reference: { modelId: UUID; modelRevision: FitModelRevision; bodyAssetDescriptor: MeshAssetDescriptor; body: { vertices: [number, number, number][]; triangles: number[] }; sourceSha256: string; poseId: string };
   limitations: string[];
 };
-export type SimulationSettings = { experiment: 'single-panel-linear-sweep-ccd-v1'; panelPieceId: string; initialClearanceM: number; penetrationTargetM: number; minimumSeparationM: number; initialTranslation: [number, number, number]; targetTranslation: [number, number, number]; dynamicVertexCount: number; referenceVertexCount: number; collisionFilter: 'panel-reference-only'; broadPhase: 'HASH_GRID'; narrowPhase: 'TIGHT_INCLUSION'; resultConfiguration: 'maximal-collision-free-prefix' };
-export type SimulationRun = { schemaVersion: 1; id: UUID; inputId: UUID; inputHash: string; solver: 'ipc-toolkit-1.3.1'; solverVersion: string; settings: SimulationSettings; status: 'completed' | 'failed' | 'unsupported' | 'canceled'; startedAt: string; finishedAt: string; exitCode: number | null; log: string; outputHash: string | null };
+export type SimulationSettings = {
+  experiment: 'single-panel-linear-sweep-ccd-v1'; panelPieceId: 'front';
+  initialClearanceM: number; targetClearanceM: number; minimumSeparationM: number;
+  initialTranslation: [number, number, number]; targetTranslation: [number, number, number];
+  dynamicVertexCount: number; referenceVertexCount: number;
+  collisionFilter: 'panel-reference-only-native-candidates'; broadPhase: 'HASH_GRID'; narrowPhase: 'TIGHT_INCLUSION';
+  tolerance: number; maxIterations: number; threadCount: number; conservativeRescaling: number; collisionFreeStep: number;
+  resultConfiguration: 'conservative-collision-free-prefix';
+};
+export type SimulationRun = {
+  schemaVersion: 1; id: UUID; inputId: UUID; inputHash: string;
+  sourceIdentity: Omit<SimulationInput['source'], 'solver' | 'solverCapabilities' | 'hashes'>;
+  sourceHashes: SimulationInput['source']['hashes'];
+  solver: 'ipc-toolkit-1.3.1'; solverVersion: string; settings: SimulationSettings | null;
+  status: 'completed' | 'failed' | 'unsupported' | 'canceled';
+  startedAt: string; finishedAt: string; durationMs: number; exitCode: number | null; log: string; outputHash: string | null;
+};
 export type SimulationResult = { schemaVersion: 1; id: UUID; runId: UUID; inputId: UUID; inputHash: string; scope: 'panel-contact-experiment'; status: 'completed' | 'failed' | 'unsupported' | 'canceled'; validation: 'experimental-only' | 'not-validated'; geometry: { pieceId: string; vertices: [number, number, number][]; triangles: [number, number, number][] }[] | null; diagnostics: { message: string; evidence: string[] }; hashes: SimulationInput['source']['hashes'] };
 
 const encoder = new TextEncoder();
@@ -47,6 +64,7 @@ function canonical(value: unknown): string {
 
 const ajv = new Ajv({ allErrors: true, strict: true });
 addFormats(ajv);
+ajv.addSchema(garmentRevisionSchema);
 ajv.addSchema(materialRevisionSchema);
 ajv.addSchema(garmentSpecificationSchema);
 ajv.addSchema(patternDefinitionSchema);
@@ -56,102 +74,7 @@ const validateInputContract = ajv.compile(simulationInputSchema);
 const validateResultContract = ajv.compile(simulationResultSchema);
 const validateRunContract = ajv.compile(simulationRunSchema);
 const validateMaterialContract = ajv.compile(materialRevisionSchema);
-function polygonArea(points: Vec2[]): number { return points.reduce((a, p, i) => a + p[0] * points[(i + 1) % points.length][1] - points[(i + 1) % points.length][0] * p[1], 0) / 2; }
 function distance(a: Vec2, b: Vec2): number { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
-function triangulate(points: Vec2[]): [number, number, number][] {
-  const triangles = ShapeUtils.triangulateShape(points.map(([x, y]) => new Vector2(x, y)), []) as [number, number, number][];
-  if (triangles.length === 0) throw new Error('Maintained triangulation rejected the panel boundary.');
-  return triangles.map(([a, b, c]) => polygonArea([points[a], points[b], points[c]]) < 0 ? [a, c, b] : [a, b, c]);
-}
-function sampleBoundary(piece: PatternPiece, resolution: number): { points: Vec2[]; boundaryEdges: PanelMesh['boundaryEdges']; ids: string[] } {
-  const points: Vec2[] = [], boundaryEdges: PanelMesh['boundaryEdges'] = [], ids: string[] = [];
-  const parts: { edge: PatternPiece['edges'][number]; start: number; steps: number }[] = [];
-  for (const edge of piece.edges) {
-    const a = piece.points.find(point => point.id === edge.from), b = piece.points.find(point => point.id === edge.to);
-    if (!a || !b) throw new Error(`Unresolved edge ${edge.id}.`);
-    const start: Vec2 = [a.x, a.y], end: Vec2 = [b.x, b.y];
-    let edgeLength = distance(start, end), previous = start;
-    if (edge.kind === 'cubic') for (let index = 1; index <= 32; index++) {
-      const next = pointOnEdge(piece, edge.id, index / 32);
-      edgeLength += index === 1 ? distance(start, next) - distance(start, end) : distance(previous, next);
-      previous = next;
-    }
-    const steps = Math.max(1, Math.ceil(edgeLength / resolution));
-    if (edge.kind === 'cubic' && steps < 2) throw new Error(`Curved edge ${edge.id} is undersampled.`);
-    const edgeStart = points.length;
-    for (let index = 0; index < steps; index++) {
-      const point = pointOnEdge(piece, edge.id, index / steps);
-      if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) throw new Error(`Non-finite panel boundary at ${edge.id}.`);
-      points.push(point); ids.push(`${piece.id}:${edge.id}:${index}/${steps}`);
-    }
-    parts.push({ edge, start: edgeStart, steps });
-  }
-  for (let partIndex = 0; partIndex < parts.length; partIndex++) {
-    const part = parts[partIndex]!, nextStart = parts[partIndex + 1]?.start ?? 0;
-    for (let index = 0; index < part.steps; index++) boundaryEdges.push({
-      id: `${piece.id}:${part.edge.id}:${index}/${part.steps}`, edgeId: part.edge.id,
-      from: part.start + index, to: index + 1 < part.steps ? part.start + index + 1 : nextStart, role: part.edge.role
-    });
-  }
-  if (points.length < 3 || points.length > 12000) throw new Error(`Panel boundary resolution is unsupported (${points.length} points).`);
-  for (let index = 0; index < points.length; index++) if (distance(points[index]!, points[(index + 1) % points.length]!) < 1e-9) throw new Error('Panel contains a degenerate boundary segment.');
-  if (Math.abs(polygonArea(points)) < 1e-8) throw new Error('Panel has degenerate area.');
-  return { points, boundaryEdges, ids };
-}
-function meshPiece(pattern: PatternDefinition,piece: PatternPiece,resolution:number):PanelMesh {
-  const boundary=sampleBoundary(piece,resolution), points=boundary.points, tris=triangulate(points); let rounds=0;
-  while(true) {
-    const edgeMid = new Map<string,number>(), marked = new Set<string>(), refined: [number,number,number][] = [];
-    const edgeKey = (a:number,b:number) => a < b ? `${a}:${b}` : `${b}:${a}`;
-    const mid = (a:number,b:number) => {
-      const key=edgeKey(a,b); let index=edgeMid.get(key);
-      if(index===undefined){index=points.length;points.push([(points[a][0]+points[b][0])/2,(points[a][1]+points[b][1])/2]);boundary.ids.push(`${piece.id}:refine:${rounds}:${key}`);edgeMid.set(key,index);}
-      return index;
-    };
-    for(const [a,b,c] of tris) {
-      const ab=distance(points[a]!,points[b]!),bc=distance(points[b]!,points[c]!),ca=distance(points[c]!,points[a]!);
-      const area=Math.abs((points[b]![0]-points[a]![0])*(points[c]![1]-points[a]![1])-(points[b]![1]-points[a]![1])*(points[c]![0]-points[a]![0]))/2;
-      const longest=Math.max(ab,bc,ca), quality=area>0?longest*longest/(4*Math.sqrt(3)*area):Infinity;
-      if(longest>resolution*1.5||quality>8) marked.add(edgeKey(...ab>=bc&&ab>=ca?[a,b]:bc>=ca?[b,c]:[c,a]));
-    }
-    if(marked.size===0)break;
-    const has=(a:number,b:number)=>marked.has(edgeKey(a,b));
-    for(const [a,b,c] of tris) {
-      const splitAB=has(a,b),splitBC=has(b,c),splitCA=has(c,a),count=Number(splitAB)+Number(splitBC)+Number(splitCA);
-      if(count===0){refined.push([a,b,c]);continue;}
-      const ab=splitAB?mid(a,b):-1,bc=splitBC?mid(b,c):-1,ca=splitCA?mid(c,a):-1;
-      if(count===1) {
-        if(splitAB)refined.push([a,ab,c],[ab,b,c]);
-        else if(splitBC)refined.push([b,bc,a],[bc,c,a]);
-        else refined.push([c,ca,b],[ca,a,b]);
-      } else if(count===2) {
-        if(splitAB&&splitBC)refined.push([b,bc,ab],[a,ab,c],[ab,bc,c]);
-        else if(splitBC&&splitCA)refined.push([c,ca,bc],[b,bc,a],[bc,ca,a]);
-        else refined.push([a,ab,ca],[c,ca,b],[ca,ab,b]);
-      } else refined.push([a,ab,ca],[ab,b,bc],[ca,bc,c],[ab,bc,ca]);
-    }
-    const refinedBoundary: PanelMesh['boundaryEdges'] = [];
-    for(const edge of boundary.boundaryEdges) {
-      const middle=edgeMid.get(edgeKey(edge.from,edge.to));
-      if(middle===undefined)refinedBoundary.push(edge);
-      else refinedBoundary.push({...edge,id:`${edge.id}:0`,to:middle},{...edge,id:`${edge.id}:1`,from:middle});
-    }
-    boundary.boundaryEdges.splice(0,boundary.boundaryEdges.length,...refinedBoundary);
-    tris.splice(0,tris.length,...refined);
-    if(++rounds>10||points.length>50000)throw new Error('Requested panel resolution or triangle quality exceeds safe mesh limits.');
-  }
-  const vertices=points.map(([x,y])=>[x,y,0] as [number,number,number]);
-  if(tris.some(([a,b,c])=>!Number.isFinite(distance(points[a],points[b]))||(points[b][0]-points[a][0])*(points[c][1]-points[a][1])-(points[b][1]-points[a][1])*(points[c][0]-points[a][0])<=1e-12))throw new Error('Panel mesh contains degenerate or incorrectly wound triangles.');
-  const edgeUse = new Map<string, number>();
-  for (const [a, b, c] of tris) for (const [from, to] of [[a, b], [b, c], [c, a]]) {
-    const key = from < to ? `${from}:${to}` : `${to}:${from}`;
-    edgeUse.set(key, (edgeUse.get(key) ?? 0) + 1);
-  }
-  const boundaryKeys = new Set(boundary.boundaryEdges.map(edge => edge.from < edge.to ? `${edge.from}:${edge.to}` : `${edge.to}:${edge.from}`));
-  if (edgeUse.size === 0 || [...edgeUse].some(([key, count]) => count > 2 || count !== (boundaryKeys.has(key) ? 1 : 2))
-    || boundaryKeys.size !== boundary.boundaryEdges.length) throw new Error('Panel triangulation is non-manifold or does not preserve its complete boundary.');
-  return {pieceId:piece.id,vertices,triangles:tris,vertexIds:boundary.ids,boundaryEdges:boundary.boundaryEdges,grainline:piece.grainline,cutQuantity:piece.cutQuantity,materialGroup:piece.materialGroup,notches:piece.notches,fold:piece.fold,source:{patternId:pattern.id,pieceId:piece.id,topologyVersion:pattern.topologyVersion},units:'m'};
-}
 function edgePolyline(piece: PatternPiece, edgeIds: string[]): Vec2[] {
   const points: Vec2[] = [];
   let previousEnd: Vec2 | undefined;
@@ -213,7 +136,9 @@ function seamConstraints(pattern: PatternDefinition, panels: PanelMesh[]): SeamC
     const restLengthA = length(edgePolyline(pieceA, seam.a.edgeIds)), restLengthB = length(edgePolyline(pieceB, seam.b.edgeIds));
     if (!Number.isFinite(restLengthA + restLengthB + seam.ratio + seam.toleranceM) || restLengthA <= 0 || restLengthB <= 0 || seam.ratio <= 0 || seam.toleranceM < 0) throw new Error(`Invalid seam rest length ${seam.id}.`);
     const ratioErrorM = Math.abs(restLengthB - restLengthA * seam.ratio);
-    if (ratioErrorM > Math.max(seam.toleranceM * 2, 0.001)) throw new Error(`Seam ${seam.id} violates its authored rest-length ratio by ${ratioErrorM.toFixed(6)} m.`);
+    if (ratioErrorM > seam.toleranceM + 1e-6) throw new Error(`Seam ${seam.id} violates its authored rest-length ratio by ${ratioErrorM.toFixed(6)} m.`);
+    const discretizationToleranceM = 0.0005;
+    if (Math.abs(pathB.length - pathA.length * seam.ratio) > seam.toleranceM + discretizationToleranceM) throw new Error(`Seam ${seam.id} exceeds its discrete boundary-length tolerance.`);
     const count = Math.max(2, Math.ceil(Math.max(restLengthA, restLengthB) / 0.005) + 1);
     if (count > 12000) throw new Error(`Seam correspondence ${seam.id} exceeds safe sampling bounds.`);
     const samples: SeamConstraint['samples'] = [];
@@ -223,7 +148,7 @@ function seamConstraints(pattern: PatternDefinition, panels: PanelMesh[]): SeamC
       samples.push({ a: { pieceId: pieceA.id, ...boundaryLocationAt(panelA, pathA, normalizedArclength) },
         b: { pieceId: pieceB.id, ...boundaryLocationAt(panelB, pathB, parameterB) }, normalizedArclength });
     }
-    return { id: seam.id, relationship: seam.relationship, orientation: seam.orientation, ratio: seam.ratio, lengthA: restLengthA, lengthB: restLengthB, restLengthA, restLengthB, toleranceM: seam.toleranceM, samples };
+    return { id: seam.id, relationship: seam.relationship, orientation: seam.orientation, ratio: seam.ratio, lengthA: pathA.length, lengthB: pathB.length, restLengthA, restLengthB, toleranceM: seam.toleranceM, discretizationToleranceM, samples };
   });
 }
 export function experimentalMaterial(): MaterialRevision {
@@ -235,18 +160,16 @@ export function experimentalMaterial(): MaterialRevision {
   }, units: 'SI', source: { kind: 'authored-synthetic-placeholder', note: 'Authored deterministic material test record; no fabric measurement, calibration, or material suitability is claimed.' } };
 }
 export async function createSimulationInput(library: Library, revision: ParametricGarmentRevision, sizeId: string, modelId: string, material: MaterialRevision, resolutionM = 0.025): Promise<SimulationInput> {
-  validateDevelopment(revision.development, revision.id);
+  validateParametricRevision(revision);
   if (!Number.isFinite(resolutionM) || resolutionM < 0.005 || resolutionM > 0.1) throw new RangeError('Panel resolution must be between 5 and 100 mm.');
   if (!validateMaterialContract(material)) throw new TypeError(`Invalid material revision: ${ajv.errorsText(validateMaterialContract.errors, { separator: '; ' })}`);
-  if (Object.values(material.mechanics).some(value => typeof value === 'number' && !Number.isFinite(value))
-    || (material.mechanics.provenance === 'unknown' && material.mechanics.solverMapping !== 'unsupported')) throw new Error('Material values, provenance, or solver mapping are inconsistent.');
+  if (Object.values(material.mechanics).some(value => typeof value === 'number' && !Number.isFinite(value))) throw new Error('Material values must be finite.');
   const size = revision.development.sizeSet.sizes.find(item => item.id === sizeId);
   const pattern = revision.development.patterns.find(item => item.sizeId === sizeId);
   if (!size || !pattern) throw new Error('Selected immutable size has no generated pattern.');
   const model = library.catalog.fitModels.find(item => item.modelId === modelId || item.id === modelId);
   if (!model) throw new Error('Selected standard model is not in the admitted library.');
-  const admittedBody = library.meshes.get(model.bodyMeshAssetId);
-  if (!admittedBody) throw new Error('Selected model body mesh is unavailable.');
+  const { body: admittedBody } = validateModelInput(model, library.meshes);
   const body = {
     vertices: Array.from({ length: admittedBody.mesh.positions.length / 3 }, (_, index) =>
       [admittedBody.mesh.positions[index * 3]!, admittedBody.mesh.positions[index * 3 + 1]!, admittedBody.mesh.positions[index * 3 + 2]!] as [number, number, number]),
@@ -283,11 +206,12 @@ export async function createSimulationInput(library: Library, revision: Parametr
 export async function validateSimulationInput(value: unknown): Promise<SimulationInput> {
   if (!validateInputContract(value)) throw new TypeError(`Invalid simulation input: ${ajv.errorsText(validateInputContract.errors, { separator: '; ' })}`);
   const candidate = value as SimulationInput, { source, pattern, size, specification, material, reference, panels, seams } = candidate;
+  validatePattern(pattern, specification);
   for (const [name, hash] of Object.entries(source.hashes)) if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error(`Invalid ${name} source hash.`);
   if (source.specificationId !== specification.id || source.specificationRevisionId !== specification.revisionId
     || source.revisionId !== specification.garmentRevisionId || source.patternId !== pattern.id || source.patternRevisionId !== pattern.revisionId
     || source.sizeId !== size.id || size.specification.id !== specification.id || canonical(size.specification) !== canonical(specification)
-    || pattern.sizeId !== size.id || pattern.specificationId !== specification.id || pattern.specificationRevisionId !== specification.revisionId
+    || pattern.sizeId !== size.id || pattern.specificationRevisionId !== specification.revisionId
     || source.materialId !== material.id || source.materialRevision !== material.revision
     || reference.modelId !== source.modelId || reference.modelRevision.id !== source.modelRevisionId
     || reference.modelRevision.modelId !== source.modelId || reference.modelRevision.bodyMeshAssetId !== reference.bodyAssetDescriptor.id
@@ -337,6 +261,10 @@ export async function validateSimulationInput(value: unknown): Promise<Simulatio
     if (panel.boundaryEdges.some(edge => edge.from < 0 || edge.to < 0 || edge.from >= panel.vertices.length || edge.to >= panel.vertices.length)
       || new Set(panel.boundaryEdges.map(edge => `${Math.min(edge.from, edge.to)}:${Math.max(edge.from, edge.to)}`)).size !== panel.boundaryEdges.length) throw new Error(`Panel ${panel.pieceId} boundary links are invalid.`);
   }
+  const regeneratedPanels = pattern.pieces.map(piece => meshPiece(pattern, piece, candidate.resolutionM));
+  if (canonical(regeneratedPanels) !== canonical(panels)) throw new Error('Panel mesh does not match its versioned pattern/resolution generator.');
+  const regeneratedSeams = seamConstraints(pattern, regeneratedPanels);
+  if (canonical(regeneratedSeams) !== canonical(seams)) throw new Error('Seam rest constraints do not match their directed pattern correspondences.');
   const expectedHashes = {
     specification: await sha(canonical(specification)), pattern: await sha(canonical(pattern)), size: await sha(canonical(size)),
     material: await sha(canonical(material)), model: await sha(canonical({ modelRevision: reference.modelRevision, bodyAssetDescriptor: reference.bodyAssetDescriptor, body: reference.body })),
@@ -350,23 +278,34 @@ export async function validateSimulationRun(value: unknown, expectedInput: Simul
   const input = await validateSimulationInput(expectedInput);
   if (!validateRunContract(value)) throw new TypeError(`Invalid simulation run: ${ajv.errorsText(validateRunContract.errors, { separator: '; ' })}`);
   const run = value as SimulationRun;
-  if (run.inputId !== input.id || run.inputHash !== input.source.hashes.input || run.solver !== input.source.solver) throw new Error('Simulation run is stale or belongs to another solver.');
-  if (run.status === 'completed' && (run.exitCode !== 0 || !run.outputHash)) throw new Error('Completed run is missing successful exit or output hash evidence.');
+  const { hashes, solver, solverCapabilities: _capabilities, ...identity } = input.source;
+  if (run.inputId !== input.id || run.inputHash !== hashes.input || run.solver !== solver || run.solverVersion !== '1.3.1'
+    || canonical(run.sourceIdentity) !== canonical(identity) || canonical(run.sourceHashes) !== canonical(hashes)) throw new Error('Simulation run is stale or belongs to another solver/input geometry.');
+  if (run.settings) {
+    const panel = input.panels.find(item => item.pieceId === run.settings!.panelPieceId);
+    if (!panel || run.settings.dynamicVertexCount !== panel.vertices.length || run.settings.referenceVertexCount !== input.reference.body.vertices.length) throw new Error('Run settings do not identify the admitted component geometry.');
+  }
+  if (run.status === 'completed' && (run.exitCode !== 0 || !run.outputHash || !run.settings)) throw new Error('Completed run is missing successful exit, settings or output hash evidence.');
   if (run.status !== 'completed' && run.outputHash !== null) throw new Error('Non-completed run cannot claim output geometry.');
   return run;
 }
 export async function admitSimulationResult(value: unknown, expectedInput: SimulationInput, expectedRun: SimulationRun): Promise<SimulationResult> {
   const input = await validateSimulationInput(expectedInput);
   const run = await validateSimulationRun(expectedRun, input);
-  if (run.status !== 'completed' || run.exitCode !== 0) throw new Error(`Cannot admit a ${run.status} solver run.`);
+  if (run.status !== 'completed' || run.exitCode !== 0 || !run.settings) throw new Error(`Cannot admit a ${run.status} solver run.`);
   if (!validateResultContract(value)) throw new TypeError(`Invalid simulation result: ${ajv.errorsText(validateResultContract.errors, { separator: '; ' })}`);
   const result = value as SimulationResult;
   if (result.runId !== run.id || result.inputId !== input.id || result.inputHash !== input.source.hashes.input || result.scope !== 'panel-contact-experiment') throw new Error('Result is stale or has an unsupported simulation identity.');
   if (result.status !== 'completed' || result.geometry === null) throw new Error('Failed, unsupported, canceled, or geometry-free results cannot be admitted.');
   if (result.validation !== 'experimental-only') throw new Error('Result validation state is unsupported.');
-  if (result.geometry.some(mesh => !input.panels.some(panel => panel.pieceId === mesh.pieceId)
-    || mesh.vertices.some(vertex => vertex.some(coordinate => !Number.isFinite(coordinate)))
-    || mesh.triangles.some(triangle => triangle.some(index => index >= mesh.vertices.length)))) throw new Error('Result geometry is invalid.');
+  const settings = run.settings;
+  const panel = input.panels.find(item => item.pieceId === settings.panelPieceId)!;
+  const translation = settings.initialTranslation.map((coordinate, axis) => coordinate + (settings.targetTranslation[axis]! - coordinate) * settings.collisionFreeStep);
+  if (result.geometry.length !== 1 || result.geometry[0]!.pieceId !== settings.panelPieceId
+    || canonical(result.geometry[0]!.triangles) !== canonical(panel.triangles)
+    || result.geometry[0]!.vertices.length !== panel.vertices.length
+    || result.geometry[0]!.vertices.some((vertex, index) => vertex.some((coordinate, axis) => !Number.isFinite(coordinate)
+      || Math.abs(coordinate - (panel.vertices[index]![axis]! + translation[axis]!)) > 1e-10))) throw new Error('Result geometry does not preserve the declared rigid component configuration and topology.');
   if (canonical(result.hashes) !== canonical(input.source.hashes)) throw new Error('Result source hashes are stale.');
   if (await sha(canonical(result)) !== run.outputHash) throw new Error('Simulation output hash does not match its admitted run.');
   return result;

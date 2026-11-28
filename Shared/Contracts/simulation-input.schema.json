@@ -24,7 +24,23 @@
   },
   "definitions": {
     "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "vec3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
-    "seam": { "type": "object", "additionalProperties": false, "required": ["id", "relationship", "orientation", "ratio", "lengthA", "lengthB", "restLengthA", "restLengthB", "toleranceM", "samples"], "properties": { "id": { "type": "string", "minLength": 1 }, "relationship": { "enum": ["equal-length", "sleeve-cap-ease", "neckband-stretch"] }, "orientation": { "enum": ["opposed", "aligned"] }, "ratio": { "type": "number", "exclusiveMinimum": 0 }, "lengthA": { "type": "number", "exclusiveMinimum": 0 }, "lengthB": { "type": "number", "exclusiveMinimum": 0 }, "restLengthA": { "type": "number", "exclusiveMinimum": 0 }, "restLengthB": { "type": "number", "exclusiveMinimum": 0 }, "toleranceM": { "type": "number", "minimum": 0 }, "samples": { "type": "array", "minItems": 2, "items": { "type": "object", "additionalProperties": false, "required": ["a", "b", "normalizedArclength"], "properties": { "a": { "$ref": "#/definitions/seamPoint" }, "b": { "$ref": "#/definitions/seamPoint" }, "normalizedArclength": { "type": "number", "minimum": 0, "maximum": 1 } } } } } },
+    "seam": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "relationship", "orientation", "ratio", "lengthA", "lengthB", "restLengthA", "restLengthB", "toleranceM", "discretizationToleranceM", "samples"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "relationship": { "enum": ["equal-length", "sleeve-cap-ease", "neckband-stretch"] },
+        "orientation": { "enum": ["opposed", "aligned"] },
+        "ratio": { "type": "number", "exclusiveMinimum": 0 },
+        "lengthA": { "type": "number", "exclusiveMinimum": 0 }, "lengthB": { "type": "number", "exclusiveMinimum": 0 },
+        "restLengthA": { "type": "number", "exclusiveMinimum": 0 }, "restLengthB": { "type": "number", "exclusiveMinimum": 0 },
+        "toleranceM": { "type": "number", "minimum": 0 }, "discretizationToleranceM": { "const": 0.0005 },
+        "samples": { "type": "array", "minItems": 2, "items": { "type": "object", "additionalProperties": false, "required": ["a", "b", "normalizedArclength"], "properties": {
+          "a": { "$ref": "#/definitions/seamPoint" }, "b": { "$ref": "#/definitions/seamPoint" },
+          "normalizedArclength": { "type": "number", "minimum": 0, "maximum": 1 }
+        } } }
+      }
+    },
     "seamPoint": { "type": "object", "additionalProperties": false, "required": ["pieceId", "point", "boundary"], "properties": { "pieceId": { "type": "string" }, "point": { "$ref": "#/definitions/vec3" }, "boundary": { "type": "object", "additionalProperties": false, "required": ["edgeId", "fromVertexId", "toVertexId", "weight"], "properties": { "edgeId": { "type": "string", "minLength": 1 }, "fromVertexId": { "type": "string", "minLength": 1 }, "toVertexId": { "type": "string", "minLength": 1 }, "weight": { "type": "number", "minimum": 0, "maximum": 1 } } } } },
     "panel": {
       "type": "object", "additionalProperties": false,

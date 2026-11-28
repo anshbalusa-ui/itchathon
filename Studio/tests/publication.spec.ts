@@ -1,11 +1,30 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { fixtureLibrary } from '../scripts/published_fixture';
-import { readPublishedGarment } from '../src/publication/packages';
+import { createHash } from 'node:crypto';
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
+import { surfaceSha256 } from '../src/domain/exchange-mesh';
 import type { PublishedGarmentPackage } from '../src/publication/types';
 import type { ParametricGarmentRevision, ProjectPackage } from '../src/domain/types';
 import { generateGarmentMesh } from '../src/patterns/preview';
+
+async function readPublication(bytes: Buffer): Promise<PublishedGarmentPackage> {
+  // Playwright's Node host does not apply tsx's JSON-module loader. Load the
+  // exact shared contract explicitly rather than importing Vite-only modules.
+  const schema = JSON.parse(await readFile(new URL('../../Shared/Contracts/published-garment-package.schema.json', import.meta.url), 'utf8'));
+  const ajv = new Ajv({ strict: true }); addFormats(ajv);
+  const validate = ajv.compile<PublishedGarmentPackage>(schema);
+  const record: unknown = JSON.parse(bytes.toString('utf8'));
+  if (!validate(record)) throw new Error(ajv.errorsText(validate.errors));
+  expect(Buffer.byteLength(record.geometry.data, 'utf8')).toBe(record.geometry.byteLength);
+  expect(createHash('sha256').update(record.geometry.data).digest('hex')).toBe(record.geometry.sha256);
+  const mesh = JSON.parse(record.geometry.data);
+  expect(await surfaceSha256(mesh)).toBe(record.geometry.surfaceSha256);
+  expect(mesh.positions.length / 3).toBe(record.geometry.vertexCount);
+  expect(mesh.indices.length).toBe(record.geometry.indexCount);
+  return record;
+}
 
 async function createDesign(page: Page, name: string) {
   await page.goto('/');
@@ -51,11 +70,13 @@ test('edited named size is explicitly approved, downloaded and remains the same 
   const path = info.outputPath('studio-export.onyougarment');
   await received.download.saveAs(path);
   await info.attach('actual-studio-export', { path, contentType: 'application/json' });
-  const a = await readPublishedGarment(new Blob([received.bytes]), await fixtureLibrary());
+  const a = await readPublication(received.bytes);
   expect(a.product.garmentRevisionId).toBe(revision.id); expect(a.size.id).toBe(size.id);
   expect(a.size.specificationRevisionId).toBe(size.specification.revisionId);
   const pattern = revision.development.patterns.find(item => item.sizeId === size.id)!;
-  expect(a.geometry.data).toBe(JSON.stringify(generateGarmentMesh(size.specification, pattern).mesh));
+  // The consumer surface is Float32. V8 and JavaScriptCore may differ in
+  // sub-ULP trigonometry before that declared conversion.
+  expect(await surfaceSha256(generateGarmentMesh(size.specification, pattern).mesh)).toBe(a.geometry.surfaceSha256);
   expect(received.download.suggestedFilename()).toMatch(/\.onyougarment$/);
   await expect(page.getByText(/Consumer preview download started:/)).toBeVisible();
   await page.getByRole('combobox', { name: 'Fitting model', exact: true }).selectOption({ label: 'Fit Model B' });

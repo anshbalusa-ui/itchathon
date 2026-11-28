@@ -13,9 +13,9 @@ export interface ExperimentalInspection {
   pieceId: string;
 }
 export function experimentSourceKey(revision: ParametricGarmentRevision, sizeId: string, modelId: string): string {
-  const size = revision.development.sizeSet.sizes.find(item => item.id === sizeId);
-  const pattern = revision.development.patterns.find(item => item.sizeId === sizeId);
-  return JSON.stringify([revision.garmentId, revision.id, revision.name, revision.visualMaterial.color, revision.development.sizeSet.revisionId, sizeId, size?.label, size?.specification.revisionId, pattern?.revisionId, modelId]);
+  // Draft measurements and grading change before immutable revision IDs are
+  // minted. Bind the actual authoring content, not those still-shared IDs.
+  return JSON.stringify([revision.garmentId, revision.id, revision.name, revision.visualMaterial.color, revision.development, sizeId, modelId]);
 }
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 function resultMesh(result: SimulationResult): { mesh: MeshData; pieceId: string } {

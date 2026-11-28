@@ -11,7 +11,16 @@
     "mechanics": { "type": "object", "additionalProperties": false, "required": ["arealDensityKgM2", "thicknessM", "tensileWarpNM", "tensileWeftNM", "shearNM", "bendingRigidityNm", "dampingPerS", "frictionCoefficient", "provenance", "calibration", "solverMapping"], "properties": {
       "arealDensityKgM2": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "thicknessM": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "tensileWarpNM": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "tensileWeftNM": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "shearNM": { "type": ["number", "null"], "exclusiveMinimum": 0 }, "bendingRigidityNm": { "type": ["number", "null"], "minimum": 0 }, "dampingPerS": { "type": ["number", "null"], "minimum": 0 }, "frictionCoefficient": { "type": ["number", "null"], "minimum": 0 },
       "provenance": { "enum": ["authored-experimental", "unknown"] }, "calibration": { "type": ["string", "null"], "maxLength": 500 }, "solverMapping": { "enum": ["ipc-contact-only", "unsupported"] }
-    } },
+    }, "allOf": [{
+      "if": { "properties": { "provenance": { "const": "unknown" } } },
+      "then": { "properties": {
+        "arealDensityKgM2": { "const": null }, "thicknessM": { "const": null },
+        "tensileWarpNM": { "const": null }, "tensileWeftNM": { "const": null },
+        "shearNM": { "const": null }, "bendingRigidityNm": { "const": null },
+        "dampingPerS": { "const": null }, "frictionCoefficient": { "const": null },
+        "calibration": { "const": null }, "solverMapping": { "const": "unsupported" }
+      } }
+    }] },
     "units": { "const": "SI" }, "source": { "type": "object", "additionalProperties": false, "required": ["kind", "note"], "properties": { "kind": { "const": "authored-synthetic-placeholder" }, "note": { "type": "string", "minLength": 1, "maxLength": 500 } } }
   }
 }

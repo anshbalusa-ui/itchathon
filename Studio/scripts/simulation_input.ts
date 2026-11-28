@@ -5,12 +5,12 @@ import { createProject, currentRevision } from '../src/domain/projects';
 import { fixtureLibrary } from './published_fixture';
 import { createSimulationInput, experimentalMaterial, restPanelArtifacts, validateSimulationInput } from '../src/simulation';
 
-export async function exportSimulationInput(directory: string, sizeId?: string, modelId?: string) {
+export async function exportSimulationInput(directory: string, modelId?: string) {
   const library = await fixtureLibrary();
   const project = createProject(library, 'Offline simulation feasibility input', 'Authored provisional T-shirt', 'parametric');
   const revision = currentRevision(project) as ParametricGarmentRevision;
-  const selectedSizeId = sizeId ?? revision.development.sizeSet.baseSizeId;
-  const selectedModelId = modelId ?? project.selectedFitModelRevisionId;
+  const selectedSizeId = revision.development.sizeSet.baseSizeId;
+  const selectedModelId = modelId ?? project.project.selectedFitModelRevisionId;
   if (!selectedModelId) throw new Error('The authored project has no selected standard fit model.');
   const input = await createSimulationInput(library, revision, selectedSizeId, selectedModelId, experimentalMaterial());
   const validatedInput = await validateSimulationInput(input);
@@ -23,7 +23,7 @@ export async function exportSimulationInput(directory: string, sizeId?: string, 
 
 async function main() {
   const outputDirectory = process.argv[2] ?? '/tmp/onyou-simulation-input';
-  const result = await exportSimulationInput(outputDirectory, process.argv[3], process.argv[4]);
+  const result = await exportSimulationInput(outputDirectory, process.argv[3]);
   console.log(JSON.stringify(result, null, 2));
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
