@@ -34,7 +34,7 @@ struct ClosetView: View {
       }
       ToolbarItem(placement: .primaryAction) {
         NavigationLink {
-          BrandGarmentView()
+          BrandGarmentView(scans: scans)
         } label: {
           Label("Published garments", systemImage: "shippingbox")
         }

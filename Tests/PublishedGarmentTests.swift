@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import SceneKit
+import simd
 import XCTest
 @testable import FitCheck
 
@@ -45,6 +46,79 @@ final class PublishedGarmentTests: XCTestCase {
         XCTAssertEqual(renderedGarment.geometry?.sources(for: .vertex).first?.vectorCount, garment.vertices.count)
         XCTAssertEqual(renderedGarment.geometry?.elements.first?.primitiveCount, garment.indices.count / 3)
         XCTAssertEqual(renderedGarment.position.z, 0.055, accuracy: 0.000_001)
+    }
+
+    func testAuthoredPreviewAndRegisteredNonpersonalRotationPreserveImportedGarmentDimensions() throws {
+        let garment = try PublishedGarmentPackage1.decode(fixture(), sourceName: "published-garment-v1.onyougarment")
+        let authored = garment.previewTarget
+        XCTAssertEqual(authored.id, garment.referenceModelID)
+        XCTAssertEqual(authored.geometrySHA256, garment.bodySurfaceSHA256)
+        guard case .authoredReference(let placement) = authored.admit(.tee) else { return XCTFail("Expected exact authored reference") }
+        XCTAssertEqual(placement.transformed(.zero).y, 1.5, accuracy: 1e-12)
+
+        // Independent fixture truth: +90° around Y, then a known translation.
+        let delta = SIMD3<Double>(0.32, -0.12, 0.24)
+        func truth(_ p: SIMD3<Double>) -> SIMD3<Double> { SIMD3(p.z, p.y, -p.x) + delta }
+        let points = garment.reference.vertices.map { truth(SIMD3<Double>($0.position)) }
+        let bounds = PublishedPreviewTarget.Bounds(
+            minimum: points.reduce(SIMD3(repeating: .infinity), simd_min),
+            maximum: points.reduce(SIMD3(repeating: -.infinity), simd_max)
+        )
+        let fixtureTarget = PublishedPreviewTarget(
+            id: UUID(), geometrySHA256: try digest(JSONEncoder().encode(points)), source: .nonpersonalFixture,
+            integrity: .admittedIndexedSurface, unit: .meters, scale: .fixtureMeters, pose: .registeredStanding, region: .upperTorso,
+            registration: .init(frameID: "rotated-authored-fixture", provenance: "Known fixture transform",
+                                right: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), front: SIMD3(1, 0, 0),
+                                highShoulder: truth(placement.transformed(.zero))), bounds: bounds
+        )
+        guard case .illustrativeFixture(let rotated) = fixtureTarget.admit(.tee) else { return XCTFail("Expected nonpersonal placement") }
+        let vertices = garment.vertices
+        for (first, last) in zip(vertices.prefix(32), vertices.suffix(32)) {
+            let a = SIMD3<Double>(first.position), b = SIMD3<Double>(last.position)
+            XCTAssertLessThan(simd_length(rotated.transformed(a) - truth(placement.transformed(a))), 1e-12)
+            XCTAssertEqual(simd_distance(rotated.transformed(a), rotated.transformed(b)), simd_distance(a,b), accuracy: 1e-12)
+        }
+    }
+
+    func testPreviewAbstainsForContradictoryOrMissingEvidenceAndInvalidSources() throws {
+        let bytes = try fixture()
+        let target = try PublishedGarmentPackage1.decode(bytes, sourceName: "published-garment-v1.onyougarment").previewTarget
+        func rejects(_ target: PublishedPreviewTarget, _ issues: [PublishedPreviewTarget.Issue], category: PublishedPreviewTarget.Category = .tee, line: UInt = #line) {
+            guard case .unavailable(let reasons) = target.admit(category) else { return XCTFail("Unexpected placement", line: line) }
+            XCTAssertEqual(Set(reasons), Set(issues), line: line)
+        }
+        var variant = target
+        variant.unit = .unknown; variant.scale = .unknown
+        rejects(variant, [.insufficientScaleEvidence])
+        variant = target; variant.registration?.front = SIMD3(0, 0, -1)
+        rejects(variant, [.insufficientOrientationEvidence])
+        variant = target; variant.registration?.right = SIMD3(1, 0, 0.1)
+        rejects(variant, [.insufficientOrientationEvidence])
+        variant = target; variant.registration?.up = SIMD3(0, 1.01, 0)
+        rejects(variant, [.insufficientOrientationEvidence])
+        variant = target; variant.pose = .unsupported
+        rejects(variant, [.unsupportedPose])
+        variant = target; variant.registration?.highShoulder = nil
+        rejects(variant, [.missingPlacementInformation])
+        variant = target; variant.registration?.highShoulder = SIMD3(0, 3, 0)
+        rejects(variant, [.invalidPlacement])
+        variant = target; variant.integrity = .invalid
+        rejects(variant, [.invalidGeometry])
+        variant = target; variant.source = .proceduralIllustration
+        rejects(variant, [.unsupportedAvatarGeometry])
+        variant.source = .statisticalCompletion
+        rejects(variant, [.unsupportedAvatarGeometry])
+        rejects(target, [.unsupportedGarment], category: .unsupported)
+
+        // Metadata-only nonpersonal test value; never saved as a scan.
+        let record = AvatarScanRecord(id: UUID(), date: Date(), referenceHeightCM: 180, capturedHeightM: 1.8,
+                                      widthM: 0.6, depthM: 0.3, imageCount: 80, completedPasses: 1,
+                                      sha256: digest(bytes), usesDepthScale: true)
+        let scan = PublishedPreviewTarget.savedScan(record)
+        XCTAssertEqual(scan.id, record.id)
+        XCTAssertEqual(scan.geometrySHA256, record.sha256)
+        XCTAssertEqual(scan.scale, .unverifiedDepthEstimate)
+        rejects(scan, [.insufficientScaleEvidence, .insufficientOrientationEvidence, .unsupportedPose, .missingPlacementInformation])
     }
 
     func testSharedSurfaceHashFixtureMatchesCanonicalLittleEndianBytes() throws {
