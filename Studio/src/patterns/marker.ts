@@ -52,9 +52,14 @@ export interface MarkerLayout {
   format: 'onyou-experimental-marker';
   schemaVersion: 1;
   status: 'complete' | 'incomplete';
+  diagnosticOnly: boolean;
   units: 'm';
   coordinates: { x: 'across-fabric'; y: 'along-grain' };
-  method: 'first-fit-decreasing-length-shelves-v1';
+  method: 'first-fit-decreasing-length-shelves-v1' | 'first-fit-decreasing-width-shelves-v1';
+  packingAlternatives: {
+    original: { method: 'first-fit-decreasing-length-shelves-v1'; usedLengthM: number; placedPieces: number; unplacedPieces: number };
+    widthFirst: { method: 'first-fit-decreasing-width-shelves-v1'; usedLengthM: number; placedPieces: number; unplacedPieces: number };
+  };
   garmentId: string;
   garmentName: string;
   generatorVersion: string;
@@ -171,20 +176,24 @@ function place(piece: RequiredPiece, xM: number, yM: number): MarkerPlacement {
     assemblyFold: piece.assemblyFold ? line(piece.assemblyFold) : null };
 }
 
-function pack(pieces: RequiredPiece[], request: MarkerRequest, baseline: boolean): PackedPieces {
+function pack(pieces: RequiredPiece[], request: MarkerRequest, strategy: 'baseline' | 'length' | 'width'): PackedPieces {
   const placements: MarkerPlacement[] = [];
   const unplaced: UnplacedPiece[] = [];
   const shelves: { y: number; length: number; nextX: number }[] = [];
   let nextY = 0;
-  // ES stable sort keeps source order for equal dimensions.
-  const ordered = baseline ? pieces : [...pieces].sort((a, b) => b.lengthM - a.lengthM || b.widthM - a.widthM);
+  // Length-decreasing is the original packing. Width-decreasing is a bounded
+  // alternate ordering; createMarker compares both and never returns a worse
+  // length than the original heuristic.
+  const ordered = strategy === 'baseline' ? pieces : [...pieces].sort((a, b) =>
+    strategy === 'length' ? b.lengthM - a.lengthM || b.widthM - a.widthM
+      : b.widthM - a.widthM || b.lengthM - a.lengthM);
   for (const piece of ordered) {
     if (piece.widthM > request.usableWidthM + EPSILON_M) {
       const { boundary: _boundary, grainline: _grain, assemblyFold: _fold, widthM, lengthM: _length, ...identity } = piece;
       unplaced.push({ ...identity, requiredWidthM: widthM, reason: 'wider-than-usable-fabric' });
       continue;
     }
-    let shelf = baseline ? undefined : shelves.find(item => piece.lengthM <= item.length + EPSILON_M
+    let shelf = strategy === 'baseline' ? undefined : shelves.find(item => piece.lengthM <= item.length + EPSILON_M
       && item.nextX + piece.widthM <= request.usableWidthM + EPSILON_M);
     if (!shelf) {
       shelf = { y: nextY, length: piece.lengthM, nextX: 0 };
@@ -203,13 +212,29 @@ function pack(pieces: RequiredPiece[], request: MarkerRequest, baseline: boolean
 function measure(pieces: RequiredPiece[], request: MarkerRequest, output: PackedPieces): Metrics {
   const remaining = new Map(pieces.map(piece => [piece.id, piece]));
   const boxes: Bounds[] = [];
+  const sameLine = (actual: CutShape['grainline'] | null, source: CutShape['grainline'] | null, x: number, y: number) => {
+    if (!actual || !source) return actual === source;
+    return Math.abs(actual.from[0] - source.from[0] - x) <= EPSILON_M
+      && Math.abs(actual.from[1] - source.from[1] - y) <= EPSILON_M
+      && Math.abs(actual.to[0] - source.to[0] - x) <= EPSILON_M
+      && Math.abs(actual.to[1] - source.to[1] - y) <= EPSILON_M;
+  };
   let usedLengthM = 0, placedAreaM2 = 0;
   for (const item of output.placements) {
     const source = remaining.get(item.id);
-    if (!source || source.sizeId !== item.sizeId || source.patternRevisionId !== item.patternRevisionId
-      || item.materialGroup !== request.materialGroup || item.rotationDegrees !== source.rotationDegrees
+    if (!source || source.sizeId !== item.sizeId || source.sizeLabel !== item.sizeLabel
+      || source.garmentUnit !== item.garmentUnit || source.patternId !== item.patternId
+      || source.patternRevisionId !== item.patternRevisionId || source.pieceId !== item.pieceId
+      || source.pieceName !== item.pieceName || source.materialGroup !== item.materialGroup
+      || source.materialGroup !== request.materialGroup || source.sourceMirrored !== item.sourceMirrored
+      || source.copy !== item.copy || source.cutQuantity !== item.cutQuantity
+      || source.rotationDegrees !== item.rotationDegrees || !Number.isFinite(item.xM) || !Number.isFinite(item.yM)
+      || Math.abs(source.widthM - item.widthM) > EPSILON_M || Math.abs(source.lengthM - item.lengthM) > EPSILON_M
       || item.boundary.length !== source.boundary.length || item.boundary.some(([x, y], i) =>
-        Math.abs(x - source.boundary[i][0] - item.xM) > EPSILON_M || Math.abs(y - source.boundary[i][1] - item.yM) > EPSILON_M)
+        !Number.isFinite(x) || !Number.isFinite(y)
+        || Math.abs(x - source.boundary[i][0] - item.xM) > EPSILON_M || Math.abs(y - source.boundary[i][1] - item.yM) > EPSILON_M)
+      || !sameLine(item.grainline, source.grainline, item.xM, item.yM)
+      || !sameLine(item.assemblyFold, source.assemblyFold, item.xM, item.yM)
       || Math.abs(item.grainline.to[0] - item.grainline.from[0]) > EPSILON_M || item.grainline.to[1] <= item.grainline.from[1]) {
       throw new TypeError(`Invalid source identity, transform or grain for ${item.id}.`);
     }
@@ -225,7 +250,12 @@ function measure(pieces: RequiredPiece[], request: MarkerRequest, output: Packed
   }
   for (const item of output.unplaced) {
     const source = remaining.get(item.id);
-    if (!source || item.requiredWidthM !== source.widthM || source.widthM <= request.usableWidthM + EPSILON_M) throw new TypeError('Invalid unplaced piece reason.');
+    if (!source || item.sizeId !== source.sizeId || item.patternId !== source.patternId
+      || item.patternRevisionId !== source.patternRevisionId || item.pieceId !== source.pieceId
+      || item.garmentUnit !== source.garmentUnit || item.copy !== source.copy
+      || item.requiredWidthM !== source.widthM || source.widthM <= request.usableWidthM + EPSILON_M) {
+      throw new TypeError('Invalid unplaced piece reason.');
+    }
     remaining.delete(item.id);
   }
   if (remaining.size) throw new TypeError('Marker lost required size or cut quantities.');
@@ -239,25 +269,40 @@ export function createMarker(revision: ParametricGarmentRevision, input: unknown
   if (request.garmentRevisionId !== revision.id) throw new TypeError('Marker order does not name this exact garment revision.');
   validateParametricRevision(revision);
   const pieces = requiredPieces(revision, request);
-  const packed = pack(pieces, request, false), baseline = pack(pieces, request, true);
+  const original = pack(pieces, request, 'length'), alternative = pack(pieces, request, 'width');
+  const baseline = pack(pieces, request, 'baseline');
+  const originalMetrics = measure(pieces, request, original), alternativeMetrics = measure(pieces, request, alternative);
+  const useAlternative = alternative.unplaced.length < original.unplaced.length
+    || alternative.unplaced.length === original.unplaced.length && alternativeMetrics.usedLengthM < originalMetrics.usedLengthM - EPSILON_M;
+  const packed = useAlternative ? alternative : original;
+  const metrics = useAlternative ? alternativeMetrics : originalMetrics;
+  const baselineMetrics = measure(pieces, request, baseline);
   return {
-    format: 'onyou-experimental-marker', schemaVersion: 1, status: packed.unplaced.length ? 'incomplete' : 'complete',
-    units: 'm', coordinates: { x: 'across-fabric', y: 'along-grain' }, method: 'first-fit-decreasing-length-shelves-v1',
+    format: 'onyou-experimental-marker', schemaVersion: 1,
+    status: packed.unplaced.length ? 'incomplete' : 'complete', diagnosticOnly: packed.unplaced.length > 0,
+    units: 'm', coordinates: { x: 'across-fabric', y: 'along-grain' },
     garmentId: revision.garmentId, garmentName: revision.name, generatorVersion: revision.development.generatorVersion,
+    method: useAlternative ? 'first-fit-decreasing-width-shelves-v1' : 'first-fit-decreasing-length-shelves-v1',
+    packingAlternatives: {
+      original: { method: 'first-fit-decreasing-length-shelves-v1', usedLengthM: originalMetrics.usedLengthM, placedPieces: originalMetrics.placedPieces, unplacedPieces: original.unplaced.length },
+      widthFirst: { method: 'first-fit-decreasing-width-shelves-v1', usedLengthM: alternativeMetrics.usedLengthM, placedPieces: alternativeMetrics.placedPieces, unplacedPieces: alternative.unplaced.length },
+    },
     topologyVersion: revision.development.topologyVersion, request, requiredPieces: pieces.length, ...packed,
-    metrics: measure(pieces, request, packed),
-    baseline: { ...measure(pieces, request, baseline), method: 'single-lane-source-order-v1', status: baseline.unplaced.length ? 'incomplete' : 'complete' },
+    metrics,
+    baseline: { ...baselineMetrics, method: 'single-lane-source-order-v1', status: baseline.unplaced.length ? 'incomplete' : 'complete' },
     limitations: [
       'Experimental geometric placement of provisional authored cutting boundaries, not production cutting approval.',
       'Full pieces only. Already mirrored pieces are retained; no new reflections, cut-on-fold or diagonal grain are supported.',
       'Width is usable width after excluded selvage. Spacing is between piece bounds; no outer-edge margin is added.',
       'Axis-aligned shelf heuristic; not optimal nesting, fabric behavior, shrinkage, defects, allowances beyond the source, or production yield.',
+      'The original length-decreasing shelf order remains a candidate; a bounded width-decreasing order is independently validated and selected only when it places more pieces or uses less length.',
     ],
   };
 }
 
-export function markerSvg(layout: MarkerLayout): string {
+export function markerSvg(layout: MarkerLayout, project?: { id: string; name: string }): string {
   const { usedLengthM } = layout.metrics;
+  if (layout.status !== 'complete') throw new TypeError('Incomplete marker output is diagnostic only; a cutting SVG requires a complete placement.');
   if (usedLengthM <= 0) throw new TypeError('There are no placed polygons to render.');
   const escape = (text: string) => text.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!);
   const mm = (value: number) => Number((value * 1000).toFixed(6));
@@ -268,6 +313,13 @@ export function markerSvg(layout: MarkerLayout): string {
   };
   const width = mm(layout.request.usableWidthM), length = mm(usedLengthM);
   const pieces = layout.placements.map(item => `<g data-piece="${item.pieceId}" data-size="${escape(item.sizeId)}" data-pattern-revision="${escape(item.patternRevisionId)}"><title>${escape(`${item.pieceName} · ${item.sizeLabel} · garment unit ${item.garmentUnit}`)}</title><polygon points="${item.boundary.map(point => xy(point).join(',')).join(' ')}" fill="${item.materialGroup === 'rib' ? '#efe5cc' : '#e3ece6'}" stroke="#21372a" stroke-width="0.6"/>${line(item.grainline, false)}${item.assemblyFold ? line(item.assemblyFold, true) : ''}</g>`);
-  const title = `${layout.garmentName} · ${layout.request.materialGroup} · ${layout.status} experimental marker`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${length}mm" viewBox="0 0 ${width} ${length}">\n<title>${escape(title)}</title>\n<desc>Revision ${escape(layout.request.garmentRevisionId)}. 1 viewBox unit is 1 mm. ${layout.unplaced.length} pieces unplaced. Blue: directed grain line; dashed brown: internal assembly fold, not cut-on-fold. Provisional geometry; not cutting approval.</desc>\n<rect width="${width}" height="${length}" fill="none" stroke="#777" stroke-width="0.6"/>\n${pieces.join('\n')}\n</svg>\n`;
+  const title = `${project ? `${project.name} · ` : ''}${layout.garmentName} · ${layout.request.materialGroup} · ${layout.status} experimental marker`;
+  const patterns = [...new Map(layout.placements.map(item => [item.patternRevisionId, {
+    patternId: item.patternId, patternRevisionId: item.patternRevisionId, sizeId: item.sizeId, sizeLabel: item.sizeLabel,
+  }])).values()];
+  const metadata = { format: layout.format, schemaVersion: layout.schemaVersion, project,
+    garmentId: layout.garmentId, garmentName: layout.garmentName, patterns, request: layout.request,
+    generatorVersion: layout.generatorVersion, topologyVersion: layout.topologyVersion, method: layout.method,
+    status: layout.status, svgUnits: 'mm', layoutUnits: layout.units, metrics: layout.metrics, baseline: layout.baseline, limitations: layout.limitations };
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${length}mm" viewBox="0 0 ${width} ${length}">\n<title>${escape(title)}</title>\n<desc>Revision ${escape(layout.request.garmentRevisionId)}. 1 viewBox unit is 1 mm. ${layout.unplaced.length} pieces unplaced. Blue: directed grain line; dashed brown: internal assembly fold, not cut-on-fold. Provisional geometry; not cutting approval.</desc>\n<metadata>${escape(JSON.stringify(metadata))}</metadata>\n<rect width="${width}" height="${length}" fill="none" stroke="#777" stroke-width="0.6"/>\n${pieces.join('\n')}\n</svg>\n`;
 }

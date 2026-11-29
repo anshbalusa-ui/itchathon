@@ -33,7 +33,9 @@ struct PublishedGarment: Identifiable {
     let referenceSourceSHA256: String
     let bodySurfaceSHA256: String
     let baseGarmentSurfaceSHA256: String
-    let translation: SIMD3<Float>
+    let previewTarget: PublishedPreviewTarget
+    let placement: RigidGarmentPlacement
+    var translation: SIMD3<Float> { placement.translation }
     var id: UUID { localID }
     var sourceSize: String { "\(sourceName) · \(ByteCountFormatter.string(fromByteCount: Int64(packageBytes.count), countStyle: .file))" }
 }
@@ -66,6 +68,7 @@ enum PublishedGarmentPackage1 {
     ]
 
     static func decode(_ bytes: Data, sourceName: String) throws -> PublishedGarment {
+        guard bytes.count <= maxEnvelope else { throw PublishedGarmentFailure.limit }
         guard safeName(sourceName) != nil else { throw PublishedGarmentFailure.malformed }
         guard String(data: bytes, encoding: .utf8) != nil,
               let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw PublishedGarmentFailure.malformed }
@@ -112,13 +115,21 @@ enum PublishedGarmentPackage1 {
         guard let vertexCount = integer(geometry["vertexCount"]), let indexCount = integer(geometry["indexCount"]) else { throw PublishedGarmentFailure.malformed }
         let mesh = try decodeMesh(geometryData, vertexCount: vertexCount, indexCount: indexCount)
         guard surfaceHash(vertices: mesh.vertices, indices: mesh.indices) == declaredSurfaceHash else { throw PublishedGarmentFailure.integrity }
-        guard let transform = root["garmentToReference"] as? [Any], transform.count == 16,
+        guard let transform = root["garmentToReference"] as? [Any],
               transform.allSatisfy({ number($0) != nil }) else { throw PublishedGarmentFailure.incompatible }
-        let values = transform.compactMap(number)
-        guard values[0] == 1, values[1] == 0, values[2] == 0, values[3] == 0,
-              values[4] == 0, values[5] == 1, values[6] == 0, values[7] == 0,
-              values[8] == 0, values[9] == 0, values[10] == 1, values[11] == 0,
-              values[12] == 0, values[13] == height * 1.5 / 1.8, values[14] == 0.055, values[15] == 1 else { throw PublishedGarmentFailure.incompatible }
+        let anchorY = height * 1.5 / 1.8
+        let expectedTransform: [Double] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, anchorY, 0.055, 1]
+        guard transform.compactMap(number) == expectedTransform else { throw PublishedGarmentFailure.incompatible }
+        let target = PublishedPreviewTarget(
+            id: uuid(model["modelRevisionId"])!, geometrySHA256: model["bodySurfaceSha256"] as! String,
+            source: .authoredReference, integrity: .admittedIndexedSurface, unit: .meters,
+            scale: .authoredMeters, pose: .authoredStanding, region: .upperTorso,
+            registration: .init(frameID: "onyou-y-up-m", provenance: "Pinned authored pose and v1 preview datum",
+                                right: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0), front: SIMD3(0, 0, 1),
+                                highShoulder: SIMD3(0, anchorY, 0.055)),
+            bounds: .init(minimum: SIMD3<Double>(body.minimum), maximum: SIMD3<Double>(body.maximum))
+        )
+        guard case .authoredReference(let placement) = target.admit(.tee) else { throw PublishedGarmentFailure.incompatible }
         let material = try object(root, "visualMaterial"); try exact(material, "visualMaterial")
         guard let colorHex = material["color"] as? String, colorHex.range(of: "^#[0-9a-f]{6}$", options: .regularExpression) != nil else { throw PublishedGarmentFailure.malformed }
         let preview = try object(root, "preview"); try exact(preview, "preview")
@@ -146,7 +157,7 @@ enum PublishedGarmentPackage1 {
             referenceModelID: uuid(model["modelRevisionId"])!, referenceName: model["name"] as! String,
             referenceSourceSHA256: model["sourceSha256"] as! String,
             bodySurfaceSHA256: model["bodySurfaceSha256"] as! String, baseGarmentSurfaceSHA256: model["baseGarmentSurfaceSha256"] as! String,
-            translation: SIMD3(0, Float(height * 1.5 / 1.8), 0.055)
+            previewTarget: target, placement: placement
         )
     }
 
@@ -476,12 +487,14 @@ final class BrandGarmentStore {
             indices: garment.indices, baseGarment: garment.baseGarment, color: garment.color, reference: garment.reference,
             referenceModelID: garment.referenceModelID, referenceName: garment.referenceName,
             referenceSourceSHA256: garment.referenceSourceSHA256, bodySurfaceSHA256: garment.bodySurfaceSHA256,
-            baseGarmentSurfaceSHA256: garment.baseGarmentSurfaceSHA256, translation: garment.translation
+            baseGarmentSurfaceSHA256: garment.baseGarmentSurfaceSHA256,
+            previewTarget: garment.previewTarget, placement: garment.placement
         )
     }
 }
 
 struct BrandGarmentView: View {
+    let scans: AvatarScanStore
     @State private var store = BrandGarmentStore()
     @State private var importing = false
     var body: some View {
@@ -502,16 +515,17 @@ struct BrandGarmentView: View {
                 }
                 .accessibilityIdentifier("brandGarment.debugTransfer")
                 #endif
-            } footer: { Text("Only publisher-approved local preview packages are supported; rights are declared, not independently verified. Personal scans are not registered for this preview.") }
+            } footer: { Text("Only publisher-approved local preview packages are supported. Rights are declared, not independently verified.") }
             if store.garments.isEmpty {
                 ContentUnavailableView("No published garments", systemImage: "tshirt", description: Text("Import a .onyougarment file to preview a published size."))
             }
             ForEach(store.garments) { garment in
-                NavigationLink { PublishedGarmentDetailView(garment: garment) } label: {
+                NavigationLink { PublishedGarmentDetailView(garment: garment, scans: scans) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(garment.productName).font(.headline)
                         Text("\(garment.brandName) · size \(garment.sizeLabel)").font(.subheadline)
                         Text("\(garment.sourceSize) · revision \(garment.revisionID.uuidString.prefix(8))").font(.caption).foregroundStyle(.secondary)
+                        Text("Illustrative · authored reference only").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .accessibilityIdentifier("brandGarment.item.\(garment.publicationID.uuidString)")
@@ -536,11 +550,19 @@ struct BrandGarmentView: View {
 
 private struct PublishedGarmentDetailView: View {
     let garment: PublishedGarment
+    let scans: AvatarScanStore
     @State private var scene: SCNScene
 
-    init(garment: PublishedGarment) {
+    init(garment: PublishedGarment, scans: AvatarScanStore) {
         self.garment = garment
+        self.scans = scans
         _scene = State(initialValue: PublishedGarmentScene.make(for: garment))
+    }
+
+    private var personalIssues: [PublishedPreviewTarget.Issue] {
+        guard let record = scans.asset?.record else { return [scans.hasUnreadableScan ? .invalidGeometry : .noSavedAvatar] }
+        if case .unavailable(let reasons) = PublishedPreviewTarget.savedScan(record).admit(.tee) { return reasons }
+        return [.unsupportedAvatarGeometry]
     }
 
     var body: some View {
@@ -556,6 +578,17 @@ private struct PublishedGarmentDetailView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text("Illustrative preview on an authored nonpersonal reference. This is not a fit result for a personal scan.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Preview compatibility").font(.headline)
+                    Text("Supported: \(garment.referenceName), authored reference only.")
+                    Text("Personal preview unavailable").bold()
+                        .accessibilityIdentifier("brandGarment.personalCompatibility")
+                    ForEach(personalIssues, id: \.self) { issue in
+                        Text(issue.explanation).foregroundStyle(.secondary)
+                    }
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 DisclosureGroup("Source and integrity") {
                     VStack(spacing: 12) {
                         Text("\(garment.sourceSize) · revision \(garment.revisionID.uuidString)")
@@ -572,6 +605,10 @@ private struct PublishedGarmentDetailView: View {
                             .accessibilityIdentifier("brandGarment.packageHash")
                         Text("Surface SHA-256 \(garment.surfaceSHA256)")
                             .accessibilityIdentifier("brandGarment.surfaceHash")
+                        if let registration = garment.previewTarget.registration {
+                            Text("Frame \(registration.frameID) · meters · +Y up · +Z front · high-shoulder origin")
+                            Text("Placement evidence: \(registration.provenance). Not a registered personal landmark.")
+                        }
                     }
                     .font(.caption2).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).textSelection(.enabled)
@@ -591,7 +628,7 @@ enum PublishedGarmentScene {
         add(garment.reference, color: .systemGray3, name: "authored-reference", to: scene)
         add(garment.baseGarment, color: .systemGray2, name: "authored-base-garment", to: scene)
         let node = add(garment.vertices, indices: garment.indices, color: garment.color, name: "published-garment", to: scene)
-        node.position = SCNVector3(garment.translation.x, garment.translation.y, garment.translation.z)
+        node.simdTransform = garment.placement.sceneTransform
         let camera = SCNCamera(); camera.zNear = 0.01; camera.zFar = 20
         let cameraNode = SCNNode(); cameraNode.camera = camera; cameraNode.position = SCNVector3(0, 0.9, 2.8)
         scene.rootNode.addChildNode(cameraNode)

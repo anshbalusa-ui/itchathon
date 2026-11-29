@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.onyou.studio/textile-measurements.schema.json",
+  "title": "Future textile measurement evidence (not a solver input)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "materialRevisionId", "lotCode", "measuredAt", "conditions", "measurements"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "materialRevisionId": {"type": "string", "format": "uuid"},
+    "lotCode": {"type": "string", "minLength": 1, "maxLength": 120},
+    "measuredAt": {"type": "string", "format": "date-time"},
+    "conditions": {
+      "type": "object", "additionalProperties": false,
+      "required": ["temperatureC", "relativeHumidityPercent", "conditioningMethod"],
+      "properties": {
+        "temperatureC": {"type": "number"},
+        "relativeHumidityPercent": {"type": "number", "minimum": 0, "maximum": 100},
+        "conditioningMethod": {"type": "string", "minLength": 1, "maxLength": 500}
+      }
+    },
+    "measurements": {
+      "type": "array", "minItems": 1, "maxItems": 256,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["property", "direction", "method", "instrumentCalibration", "specimenCode", "evidenceSha256", "conditions", "value", "standardUncertainty"],
+        "properties": {
+          "property": {"enum": ["areal-density-kg-m2", "thickness-m", "tensile-line-load-N-m", "shear-line-load-N-m", "bending-rigidity-N-m", "loss-factor", "sliding-friction", "static-friction"]},
+          "direction": {"enum": ["warp", "weft", "bias+45", "bias-45", "not-directional"]},
+          "method": {"type": "string", "minLength": 1, "maxLength": 500},
+          "instrumentCalibration": {"type": "string", "minLength": 1, "maxLength": 500},
+          "specimenCode": {"type": "string", "minLength": 1, "maxLength": 120},
+          "evidenceSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "conditions": {"type": "string", "minLength": 1, "maxLength": 500, "description": "Per-point loading conditions and units, e.g. strain, shear angle, curvature, pressure, frequency, speed, or contact counterface, as applicable."},
+          "value": {"type": "number"},
+          "standardUncertainty": {"type": "number", "minimum": 0, "description": "One standard uncertainty in the unit of the measured value."}
+        }
+      }
+    }
+  }
+}

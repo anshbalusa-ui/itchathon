@@ -2,6 +2,8 @@
 
 **Planning baseline:** the consolidated review candidate, not old main or a wholesale unmerged branch. Read [the consolidation report](ONYOU_FOUNDATION_CONSOLIDATION.md) before starting a task and [the architecture](ONYOU_PLATFORM_ARCHITECTURE.md) for contract semantics, licensing and accuracy boundaries. Future paths below are proposed work, not implemented modules. No new studio, learned completion, cloth engine, marketplace or account system is shipped by this roadmap.
 
+**Current implementation baseline:** [advanced fitting and manufacturing](ONYOU_ADVANCED_FITTING_AND_MANUFACTURING.md), built on the [unified candidate](ONYOU_NEXT_GENERATION_PLATFORM.md). Do not repeat Goals 0–3, IPC contact or the completion baseline. Prioritize a controlled designer review of one approved T-shirt, then measure one fabric lot and benchmark a licensed apparel solve on a sewn sample. Licensing/calibrated observations for personal inference can proceed independently.
+
 ## Sequencing, owners and parallel tracks
 
 ```mermaid
@@ -100,7 +102,7 @@ Shared interfaces are the versioned records in the architecture document. Implem
 
 ## Goal 4 — Statistical Avatar Completion Prototype
 
-**Status:** isolated authored-reference observation, procedural fit and held-out evaluation implemented and verified. Licensed statistical fitting and production admission remain blocked on rights, calibrated data and independent validation. See the [unified candidate handoff](ONYOU_NEXT_GENERATION_PLATFORM.md).
+**Status:** the isolated procedural baseline is implemented and reproducible. Licensed statistical fitting and production admission remain blocked. The [current model/rights and capture-evidence audit](../Tools/AvatarCompletionPrototype/README.md) identifies version-specific owner actions; no new model, dataset or raw-capture retention was approved.
 
 **Objective:** determine whether a properly licensed parametric model can fit incomplete observations with explicit support/uncertainty and abstention.
 
@@ -122,13 +124,13 @@ Shared interfaces are the versioned records in the architecture document. Implem
 
 ## Goal 5 — Garment Simulation Feasibility
 
-**Status:** rest-panel meshing, oriented seam/material contracts, IPC Toolkit rigid-panel contact feasibility and source-bound Studio result inspection implemented and verified. Sewn garment dynamics/drape remain unsupported; do not promote the contact component to a cloth result. See the [unified candidate handoff](ONYOU_NEXT_GENERATION_PLATFORM.md).
+**Status:** verified IPC rigid contact preserved. The separate local MuJoCo research now computes a bounded material coupon and a stitched side seam with gravity/plane contact. Studio admits them separately with saved identity and numerical checks. No complete garment result or measured material calibration; see the [runner guide and exact preflight blockers](../Tools/GarmentSimulationFeasibility/README.md).
 
 **Objective:** select an honestly scoped path beyond illustrative draping, or document why commercial rights/deployment/numerical requirements block it. Do not build a full physics engine.
 
 **Reuse:** Goal 3 pattern/seam/size revisions, Goal 2 licensed standardized models, native visual shell only as an illustrative baseline and shared immutable run/version metadata. Personal completion is not a dependency.
 
-**Exact missing work:** a commercially permissible sewn-garment solver or vendor evaluation, measured stretch/shear/bending and thickness/contact data, seam/fold enforcement and a stitched multi-panel solve on the exact current references. The runnable IPC contact component verifies neither a constitutive model nor garment assembly.
+**Exact missing work:** validate a licensed apparel solver or supported bounded adapter for folded neckline, ease/prestrain, stable bending and contact on the exact authored reference; obtain measured directional textile data and a physical sample before interpreting accuracy. Do not replace this with a hand-posed assembled mesh.
 
 **Dependencies:** Goal 3's supported pattern/seam contract and model/material rights. Commercial API access is a real prerequisite, not a mockable success. Stop the component path if it becomes a full constitutive-model/time-integrator/garment engine project.
 
@@ -144,13 +146,13 @@ Shared interfaces are the versioned records in the architecture document. Implem
 
 ## Goal 6 — Connect Brands and Consumers
 
-**Status:** explicit Studio approval/export and separate native admission, render and reopen verified for local illustrative T-shirt packages on authored Fit Models A/B. Personal placement, experimentally simulated publication and broader distribution remain unsupported. See the [unified candidate handoff](ONYOU_NEXT_GENERATION_PLATFORM.md).
+**Status:** preserve approved local illustrative A/B publication. Native now distinguishes admitted authored references from unsupported saved personal geometry and verifies no-scale rigid placement using nonpersonal fixtures. Current evidence does not authorize personal placement, simulated publication or broader distribution. See the [advanced candidate record](ONYOU_ADVANCED_FITTING_AND_MANUFACTURING.md).
 
 **Objective:** move an approved, revisioned garment into an honest compatible consumer preview without marketplace scope or forged capture provenance.
 
 **Reuse:** Goal 2–3 project/revisions/specs; current consumer scene/pose/integrity/closet concepts; Goal 1 hardened capture/storage boundaries. Simulation/completion may remain absent, and their absence must be labelled.
 
-**Exact missing work:** an explicitly validated compatible personal placement/pose contract, a supported complete simulation interchange when available, and publisher trust, distribution and revocation design. Do not invent capture metadata or automatically resize a garment for an avatar.
+**Exact missing work:** consented capture evidence for metric scale, anatomical frame, pose and high-shoulder support; benchmark personal placement only after these inputs are available. Complete simulation publication and publisher trust/distribution/revocation remain separate. Do not invent landmarks or resize an imported garment.
 
 **Dependencies:** Goal 3 and approved shared contract; Goal 1 for personal-store safety. Goal 5 is required only for simulation claims, not illustrative publication. No dependency on personally completed hidden anatomy.
 
@@ -164,13 +166,15 @@ Shared interfaces are the versioned records in the architecture document. Implem
 
 **Must not rebuild:** shopper closet/scanner/renderer, studio editing, catalog marketplace, payments, retailer scraping or social sharing.
 
-## Later — Manufacturing marker development
+## Manufacturing marker development
 
-**Status:** bounded offline geometry experiment implemented. It places full cutting polygons from exact saved sizes by material with directed grain, spacing and count checks; JSON/SVG reports compare geometric utilization to a validated single-lane baseline. It is not a production marker or an optimality claim.
+**Status:** Studio includes a saved-revision mixed-size manufacturing workspace with separate main/rib fabrics, actual cutting polygons/grain and selection, independently validated bounded shelf alternatives and revision-bound JSON/physical-scale SVG. Incomplete layouts only export diagnostics. See the [operator guide](../Studio/README.md).
 
-**Exact missing work:** designer/factory approval, documented fabric and cut-process semantics (selvages, shrinkage, nap, folds, defects, notch rules, margins and mixed-size quantities), robust polygon nesting and shared physical sample/export validation. Do not infer production yield from the authored experiment or proprietary screenshots.
+**Exact missing work:** review the workspace with a designer and one factory technician, verify print/import scale and approve actual width/selvage, shrinkage, nap, folds, defects, notches, margins and ply semantics. Approve the sample before upgrading placement heuristics or adding interoperability. No production-yield inference from authored geometry or proprietary screenshots.
 
 ## Goal 7 — Commercial and Release Readiness
+
+**Status:** a local authored demonstration and [operator guide](../Studio/README.md) are available. A founder-led controlled review can evaluate workflow usefulness; there is no external pilot evidence, client onboarding, store release or measured savings.
 
 **Objective:** address release, collaboration/accounts and commercial operations only when justified by actual designer/shopper workflow demand and supported evidence.
 

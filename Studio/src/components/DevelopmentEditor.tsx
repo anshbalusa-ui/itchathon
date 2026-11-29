@@ -70,6 +70,8 @@ export interface DevelopmentEditorProps {
 
 export function DevelopmentEditor({ revision, acknowledgedRevisionId, history, selectedSizeId, unit, comparison, focusedPom, disabled, publication, experiments, onChange, onPomFocus, onInvalidChange, onRestore, onExport }: DevelopmentEditorProps) {
   const [tab, setTab] = useState<typeof TABS[number]['id']>('specifications');
+  const [seenPublication, setSeenPublication] = useState(false);
+  const [seenExperiments, setSeenExperiments] = useState(false);
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [operationError, setOperationError] = useState<string | null>(null);
   const [newLabel, setNewLabel] = useState('');
@@ -95,6 +97,11 @@ export function DevelopmentEditor({ revision, acknowledgedRevisionId, history, s
       return next;
     });
   }
+  function selectTab(next: typeof TABS[number]['id']) {
+    if (next === 'publication') setSeenPublication(true);
+    if (next === 'experiments') setSeenExperiments(true);
+    setTab(next);
+  }
   function transact(operation: () => DevelopmentState, selectNew = false) {
     try {
       const next = operation();
@@ -106,7 +113,7 @@ export function DevelopmentEditor({ revision, acknowledgedRevisionId, history, s
   function tabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = event.key === 'ArrowRight' ? (index + 1) % TABS.length : event.key === 'ArrowLeft' ? (index + TABS.length - 1) % TABS.length : event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : -1;
     if (next < 0) return;
-    event.preventDefault(); setTab(TABS[next].id);
+    event.preventDefault(); selectTab(TABS[next].id);
     document.getElementById(`${instanceId}-tab-${TABS[next].id}`)?.focus();
   }
   function compareWith(revisionId: string) {
@@ -117,13 +124,13 @@ export function DevelopmentEditor({ revision, acknowledgedRevisionId, history, s
   }
 
   return <section className="development-editor" aria-label="Garment development controls">
-    <div className="development-topline"><span className="provisional-label">Provisional authored construction</span><span>5 pieces · meters internally · no cloth simulation</span></div>
+    <div className="development-topline"><span className="provisional-label">Provisional authored construction</span><span>5 pieces · meters internally · illustrative garment preview</span></div>
     <div className="size-preview-controls">
       <label>Preview size<select aria-label="Preview size" value={size.id} disabled={disabled} onChange={event => onChange({ selectedSizeId: event.target.value })}>{state.sizeSet.sizes.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
       <label>Display units<select aria-label="Display units" value={unit} disabled={disabled} onChange={event => onChange({ displayUnit: event.target.value as DisplayUnit })}><option value="cm">Centimeters (cm)</option><option value="in">Inches (in)</option></select></label>
       <span className="size-source-note">Garment specifications, not personal body measurements.</span>
     </div>
-    <div className="development-tabs" role="tablist" aria-label="Garment development sections">{TABS.map((item, index) => <button key={item.id} id={`${instanceId}-tab-${item.id}`} role="tab" aria-selected={tab === item.id} aria-controls={`${instanceId}-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onKeyDown={event => tabKeys(event, index)} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>
+    <div className="development-tabs" role="tablist" aria-label="Garment development sections">{TABS.map((item, index) => <button key={item.id} id={`${instanceId}-tab-${item.id}`} role="tab" aria-selected={tab === item.id} aria-controls={`${instanceId}-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onKeyDown={event => tabKeys(event, index)} onClick={() => selectTab(item.id)}>{item.label}</button>)}</div>
     {Object.keys(problems).length > 0 && <p className="geometry-error" role="alert">Invalid values have not changed the last valid geometry. Fix the highlighted fields before saving: {Object.values(problems).join(' ')}</p>}
     {operationError && <p className="geometry-error" role="alert">{operationError}</p>}
 
@@ -166,7 +173,7 @@ export function DevelopmentEditor({ revision, acknowledgedRevisionId, history, s
       <div className="specification-export-actions"><button disabled={disabled || Object.keys(problems).length > 0} onClick={() => onExport('csv')}>Export specification CSV</button><button disabled={disabled || Object.keys(problems).length > 0} onClick={() => onExport('json')}>Export specification JSON</button><button disabled={disabled || Object.keys(problems).length > 0} onClick={() => onExport('svg')}>Export pattern SVG</button></div>
       <p className="development-help">Provisional construction requiring designer review and physical sampling. Not production-approved, DXF/AAMA/ASTM CAD, a complete tech pack, or an optimized fabric marker.</p>
     </div>
-    <div id={`${instanceId}-panel-publication`} role="tabpanel" aria-labelledby={`${instanceId}-tab-publication`} hidden={tab !== 'publication'}>{publication}</div>
-    <div id={`${instanceId}-panel-experiments`} role="tabpanel" aria-labelledby={`${instanceId}-tab-experiments`} hidden={tab !== 'experiments'}>{experiments}</div>
+    <div id={`${instanceId}-panel-publication`} role="tabpanel" aria-labelledby={`${instanceId}-tab-publication`} hidden={tab !== 'publication'}>{seenPublication && publication}</div>
+    <div id={`${instanceId}-panel-experiments`} role="tabpanel" aria-labelledby={`${instanceId}-tab-experiments`} hidden={tab !== 'experiments'}>{seenExperiments && experiments}</div>
   </section>;
 }

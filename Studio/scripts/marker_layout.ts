@@ -53,7 +53,7 @@ async function main(): Promise<void> {
   for (const layout of layouts) {
     const stem = join(output, `${layout.request.materialGroup}-${layout.status}`);
     await writeFile(`${stem}.json`, JSON.stringify(layout, null, 2) + '\n', { flag: 'wx' });
-    if (layout.placements.length) await writeFile(`${stem}.svg`, markerSvg(layout), { flag: 'wx' });
+    if (layout.status === 'complete') await writeFile(`${stem}.svg`, markerSvg(layout), { flag: 'wx' });
     console.log(JSON.stringify({ material: layout.request.materialGroup, status: layout.status, revision: layout.request.garmentRevisionId,
       units: layout.units, requiredPieces: layout.requiredPieces, unplaced: layout.unplaced.length,
       usableWidthM: layout.request.usableWidthM, metrics: layout.metrics, baseline: layout.baseline, output: stem }, null, 2));

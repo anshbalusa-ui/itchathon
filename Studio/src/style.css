@@ -307,3 +307,8 @@ button.color-swatch:focus-visible { outline: 3px solid #698763; outline-offset: 
 .experimental-result { display: grid; gap: 12px; padding-top: 15px; border-top: 1px solid var(--border); }
 .experimental-result h4, .experimental-result ul { margin: 0; }
 .experimental-result button { justify-self: start; }
+
+.workspace [hidden] { display: none !important; }
+.workspace-tabs { display: flex; gap: 6px; margin: 16px 0 8px; border-bottom: 1px solid var(--border); }
+.workspace-tabs button { padding: 10px 14px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--muted); }
+.workspace-tabs button[aria-current=page] { border-bottom-color: var(--accent); color: var(--accent); }

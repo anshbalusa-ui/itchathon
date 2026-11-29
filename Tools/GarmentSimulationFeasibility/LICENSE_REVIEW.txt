@@ -29,3 +29,7 @@ Unselected candidates
 ---------------------
 CLO and Browzwear: exact executable versions, evaluation grants and redistribution grants were not obtained. Their licensed desktop/server products advertise apparel patterns, materials and contact, but those capabilities were not executed or validated here. Public SDK documentation is not an evaluation license; neither is available as a verified browser/native runtime in this assignment. Source/dependency and output rights remain vendor-agreement prerequisites.
 PhysX: BSD-3-Clause source license was inspected at the cited upstream URL, but no pinned executable, dependency inventory or garment/seam/material adapter was installed or run. Not selected and not represented as an apparel-solver experiment.
+
+Advance to deformable research (2026-11-29)
+------------------------------------------
+The separate cloth.py runner uses MuJoCo 3.3.7 (Apache-2.0), not IPC elastics. The tagged license, actual installed CPU wheel, third-party redistribution conditions, fixture material mapping, bounded installation and CLO rights gates are in README.md. No simulation package binary is shipped and the supported cloth mechanics do not qualify a complete sewn garment or fit.

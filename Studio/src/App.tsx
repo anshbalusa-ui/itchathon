@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { GarmentDrawing } from './components/GarmentDrawing';
-import { GarmentViewer } from './components/GarmentViewer';
 import { DevelopmentEditor, type SpecificationExport } from './components/DevelopmentEditor';
 import { PatternDrawing } from './components/PatternDrawing';
-import { PublicationPanel } from './components/PublicationPanel';
-import { ExperimentPanel } from './components/ExperimentPanel';
-import { experimentSourceKey, type ExperimentalInspection } from './domain/experiments';
+import { experimentSourceKey, inspectionTitle, type ExperimentalInspection } from './domain/experiment-inspection';
 import { loadLibrary } from './domain/library';
 import { exportPackage, readPackage } from './domain/packages';
 import { applyDraft, createProject, currentRevision, draftOf, forkImported, isDirty, restoreRevision, upgradeProject } from './domain/projects';
@@ -17,6 +14,11 @@ import { setMeasurement } from './domain/development';
 import { patternSvg, specificationCsv, specificationJson } from './domain/specification-exports';
 import { POMS } from './patterns/generator';
 
+const GarmentViewer = lazy(() => import('./components/GarmentViewer').then(module => ({ default: module.GarmentViewer })));
+const PublicationPanel = lazy(() => import('./components/PublicationPanel').then(module => ({ default: module.PublicationPanel })));
+const ExperimentPanel = lazy(() => import('./components/ExperimentPanel').then(module => ({ default: module.ExperimentPanel })));
+const ManufacturingPanel = lazy(() => import('./components/ManufacturingPanel').then(module => ({ default: module.ManufacturingPanel })));
+
 const COLORS = [
   { name: 'Chalk', value: '#e8e5dc' }, { name: 'Ink', value: '#273342' },
   { name: 'Moss', value: '#677361' }, { name: 'Clay', value: '#a56954' },
@@ -25,20 +27,21 @@ const COLORS = [
 const messageOf = (error: unknown) => error instanceof Error ? error.message : 'The operation failed. Your previous saved project has not been replaced.';
 type Navigation = { label: string; action: (saved?: ProjectPackage) => void };
 
-function UnsavedDialog({ navigation, busy, error, cannotSave, onSave, onDiscard, onCancel }: {
-  navigation: Navigation; busy: boolean; error: string | null; cannotSave: boolean;
+function UnsavedDialog({ navigation, busy, error, designDirty, manufacturingDirty, cannotSave, onSave, onDiscard, onCancel }: {
+  navigation: Navigation; busy: boolean; error: string | null; designDirty: boolean; manufacturingDirty: boolean; cannotSave: boolean;
   onSave: () => void; onDiscard: () => void; onCancel: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   return <dialog ref={dialog} className="unsaved-dialog" aria-labelledby="unsaved-title" onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
     <p className="eyebrow">Unsaved changes</p>
-    <h2 id="unsaved-title">Save before {navigation.label}?</h2>
-    <p>Your latest edits are only in this tab. The last acknowledged save stays unchanged if you discard them.</p>
+    <h2 id="unsaved-title">{designDirty ? `Save before ${navigation.label}?` : `Leave marker work before ${navigation.label}?`}</h2>
+    {designDirty && <p>Your latest design edits are only in this tab. The last acknowledged save stays unchanged if you discard them.</p>}
+    {manufacturingDirty && <p>Marker orders are session-only. Export layouts you need before leaving; saving the project does not save this order.</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     <div className="dialog-actions">
-      <button className="primary" onClick={onSave} disabled={busy || cannotSave}>{busy ? 'Saving…' : 'Save and continue'}</button>
-      <button onClick={onDiscard} disabled={busy}>Discard changes</button>
+      {designDirty && <button className="primary" onClick={onSave} disabled={busy || cannotSave}>{busy ? 'Saving…' : 'Save and continue'}</button>}
+      <button onClick={onDiscard} disabled={busy}>{designDirty ? 'Discard changes' : 'Discard marker settings'}</button>
       <button className="text-button" onClick={onCancel} disabled={busy}>Keep editing</button>
     </div>
   </dialog>;
@@ -65,11 +68,15 @@ export function App() {
   const [createTemplate, setCreateTemplate] = useState<'legacy' | 'parametric'>('parametric');
   const [formInvalid, setFormInvalid] = useState(false);
   const [focusedPom, setFocusedPom] = useState<MeasurementId>('bodyLength');
+  const [workspaceTab, setWorkspaceTab] = useState<'design' | 'manufacturing'>('design');
+  const [manufacturingDirty, setManufacturingDirty] = useState(false);
+  const [openedManufacturing, setOpenedManufacturing] = useState(false);
   const [inspection, setInspection] = useState<ExperimentalInspection | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const createInput = useRef<HTMLInputElement>(null);
   const dirty = !!(document && draft && (formInvalid || checkpoint === null || isDirty(document, draft)));
+  const hasPendingWork = dirty || manufacturingDirty;
 
   async function refreshProjects() {
     setListLoading(true);
@@ -93,11 +100,11 @@ export function App() {
   }, []);
   useEffect(() => { if (document) heading.current?.focus(); }, [document?.project.id]);
   useEffect(() => {
-    if (!dirty) return;
+    if (!hasPendingWork) return;
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', protect);
     return () => window.removeEventListener('beforeunload', protect);
-  }, [dirty]);
+  }, [hasPendingWork]);
   useEffect(() => {
     const saveShortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && document) {
@@ -118,6 +125,9 @@ export function App() {
     setDocument(next); setDraft(draftOf(next));
     setFormInvalid(false);
     setCheckpoint(saved ? next.project.revisionId : null);
+    if (document?.project.id !== next.project.id) {
+      setWorkspaceTab('design'); setManufacturingDirty(false); setOpenedManufacturing(false); setInspection(null);
+    }
   }
   function updateDraft(update: Partial<ProjectDraft>) {
     setDraft(previous => previous ? { ...previous, ...update } : previous);
@@ -125,12 +135,12 @@ export function App() {
   }
   function requestNavigation(action: Navigation['action'], label: string) {
     if (busy) return;
-    if (dirty) { setError(null); setNavigation({ action, label }); }
+    if (hasPendingWork) { setError(null); setNavigation({ action, label }); }
     else action();
   }
   function goHome() {
     setDocument(null); setDraft(null); setCheckpoint(null); setError(null); setNotice(null);
-    setFormInvalid(false);
+    setFormInvalid(false); setManufacturingDirty(false); setOpenedManufacturing(false); setWorkspaceTab('design'); setInspection(null);
     void refreshProjects();
   }
   function newProject() {
@@ -283,8 +293,11 @@ export function App() {
   const selectedModel = library?.catalog.fitModels.find(model => model.id === draft?.fitModelRevisionId);
   const revisionNumber = document && revision ? document.revisions.findIndex(item => item.id === revision.id) + 1 : 0;
   const controlsDisabled = !!busy;
-  const activeInspection = inspection && previewRevision?.schemaVersion === 2 && selectedSizeId && selectedModel
-    && inspection.sourceKey === experimentSourceKey(previewRevision, selectedSizeId, selectedModel.id) ? inspection : null;
+  const markerRevisions = useMemo(() => checkpoint === null ? [] : (document?.revisions ?? [])
+    .filter((item): item is Extract<GarmentRevision, { schemaVersion: 2 }> => item.schemaVersion === 2), [document?.revisions, checkpoint]);
+  const currentExperimentSource = useMemo(() => previewRevision?.schemaVersion === 2 && selectedSizeId && selectedModel
+    ? experimentSourceKey(previewRevision, selectedSizeId, selectedModel.id) : null, [previewRevision, selectedSizeId, selectedModel]);
+  const activeInspection = !formInvalid && inspection?.sourceKey === currentExperimentSource ? inspection : null;
 
   return <>
     <a className="skip-link" href="#main">Skip to workspace</a>
@@ -354,7 +367,11 @@ export function App() {
             <button className="primary" onClick={() => void save()} disabled={controlsDisabled || formInvalid || !dirty}>Save project</button>
           </div>
         </div>
-        <div className={`design-layout ${previewRevision.schemaVersion === 2 ? 'parametric-layout' : ''}`}>
+        {markerRevisions.length > 0 && <nav className="workspace-tabs" aria-label="Project workspace">
+          <button type="button" aria-current={workspaceTab === 'design' ? 'page' : undefined} onClick={() => setWorkspaceTab('design')}>Design</button>
+          <button type="button" aria-current={workspaceTab === 'manufacturing' ? 'page' : undefined} onClick={() => { setOpenedManufacturing(true); setWorkspaceTab('manufacturing'); }}>Manufacturing</button>
+        </nav>}
+        <div hidden={workspaceTab !== 'design'} className={`design-layout ${previewRevision.schemaVersion === 2 ? 'parametric-layout' : ''}`}>
           <aside className="garment-controls" aria-label="Project and garment controls">
             <section><p className="eyebrow">Project</p><label>Project name<input maxLength={80} value={draft.projectName} onChange={event => updateDraft({ projectName: event.target.value })} disabled={controlsDisabled} /></label></section>
             <section><p className="eyebrow">Garment</p>
@@ -371,20 +388,26 @@ export function App() {
           </aside>
           <section className={`design-canvas${previewRevision.schemaVersion === 2 ? ' parametric-layout' : ''}`} aria-label="Garment design workspace">
             <div className="canvas-toolbar"><span className="canvas-title">{draft.garmentName || 'Untitled garment'}</span><div className="segmented-control" role="group" aria-label="Preview layout">{(['split', '2d', '3d'] as PreviewView[]).map(view => <button key={view} aria-pressed={draft.previewView === view} onClick={() => updateDraft({ previewView: view })} disabled={controlsDisabled}>{view === 'split' ? '2D + 3D' : view.toUpperCase()}</button>)}</div></div>
-            {previewRevision.schemaVersion === 2 && <DevelopmentEditor key={document.project.id} revision={previewRevision} acknowledgedRevisionId={document.project.revisionId} history={document.revisions} selectedSizeId={selectedSizeId!} unit={draft.displayUnit ?? 'cm'} comparison={draft.comparison ?? null} focusedPom={focusedPom} disabled={controlsDisabled} publication={revision?.schemaVersion === 2 ? <PublicationPanel library={library} revision={revision} sizeId={selectedSizeId!} modelId={selectedModel.id} unsaved={dirty} disabled={controlsDisabled} onDownload={downloadBlob} /> : null} experiments={revision?.schemaVersion === 2 ? <ExperimentPanel library={library} revision={revision} sizeId={selectedSizeId!} modelId={selectedModel.id} unsaved={dirty} disabled={controlsDisabled} onDownload={downloadBlob} onInspect={setInspection} /> : null} onChange={updateDraft} onPomFocus={focusMeasurement} onInvalidChange={setFormInvalid} onRestore={id => requestRevision('restore', id)} onExport={kind => void exportSpecifications(kind)} />}
+            {previewRevision.schemaVersion === 2 && <DevelopmentEditor key={document.project.id} revision={previewRevision} acknowledgedRevisionId={document.project.revisionId} history={document.revisions} selectedSizeId={selectedSizeId!} unit={draft.displayUnit ?? 'cm'} comparison={draft.comparison ?? null} focusedPom={focusedPom} disabled={controlsDisabled} publication={revision?.schemaVersion === 2 ? <Suspense fallback={<p role="status">Opening consumer preview…</p>}><PublicationPanel library={library} revision={revision} sizeId={selectedSizeId!} modelId={selectedModel.id} unsaved={dirty} disabled={controlsDisabled} onDownload={downloadBlob} /></Suspense> : null} experiments={revision?.schemaVersion === 2 ? <Suspense fallback={<p role="status">Opening offline experiments…</p>}><ExperimentPanel library={library} revision={revision} sizeId={selectedSizeId!} modelId={selectedModel.id} unsaved={dirty} disabled={controlsDisabled} onDownload={downloadBlob} onInspect={setInspection} /></Suspense> : null} onChange={updateDraft} onPomFocus={focusMeasurement} onInvalidChange={setFormInvalid} onRestore={id => requestRevision('restore', id)} onExport={kind => void exportSpecifications(kind)} />}
             {inspection && !activeInspection && <p className="inline-warning" role="status">The imported experiment does not match the current draft. The illustrative garment is shown instead.</p>}
             <div className={`preview-grid ${draft.previewView}`}>
               {draft.previewView !== '3d' && (previewRevision.schemaVersion === 1 ? <GarmentDrawing revision={previewRevision} /> : <PatternDrawing revision={previewRevision} selectedSizeId={selectedSizeId!} view={draft.patternView ?? 'front'} unit={draft.displayUnit ?? 'cm'} focusedPom={focusedPom} comparison={comparisonGeometry} onView={patternView => updateDraft({ patternView })} onMeasurement={dragMeasurement} disabled={controlsDisabled} />)}
-              {draft.previewView !== '2d' && <GarmentViewer revision={previewRevision} model={selectedModel} meshes={library.meshes} selectedSizeId={selectedSizeId} comparison={comparisonGeometry} experiment={activeInspection} />}
+              {draft.previewView !== '2d' && <Suspense fallback={<section className="preview-panel" aria-label="3D garment preview"><p role="status">Opening 3D preview…</p></section>}><GarmentViewer revision={previewRevision} model={selectedModel} meshes={library.meshes} selectedSizeId={selectedSizeId} comparison={comparisonGeometry} experiment={activeInspection} /></Suspense>}
             </div>
-            <div className="preview-limits"><span className="status-dot" aria-hidden="true" /><p><strong>{activeInspection ? 'Experimental contact component.' : 'Illustrative preview.'}</strong> {activeInspection ? 'One unsewn panel from the exact saved specification, inspected on its declared authored reference. This is not assembled garment simulation, cloth drape, pressure or a fit prediction.' : previewRevision.schemaVersion === 2 ? 'The selected garment size is unchanged across fitting models. Generated patterns and dimensions are provisional authored specifications, not production-approved cutting files. No cloth drape, contact, pressure or fit prediction.' : 'The original shirt shell is adapted to each reference model, not a simulated size change. No cloth physics, collision-based fit, pressure or sizing prediction. The 2D outline is not cut-ready.'}</p></div>
+            <div className="preview-limits"><span className="status-dot" aria-hidden="true" /><p><strong>{activeInspection ? `${inspectionTitle(activeInspection.kind)}.` : 'Illustrative preview.'}</strong> {activeInspection ? activeInspection.kind === 'contact-component' ? 'Rigid sweep on the declared authored reference. Not cloth drape, assembly, pressure or fit.' : 'Synthetic bench experiment with plane contact only. No complete garment, body contact, self-contact or fit prediction.' : previewRevision.schemaVersion === 2 ? 'The selected garment size is unchanged across fitting models. Generated patterns and dimensions are provisional authored specifications, not production-approved cutting files. No cloth drape, contact, pressure or fit prediction.' : 'The original shirt shell is adapted to each reference model, not a simulated size change. No cloth physics, collision-based fit, pressure or sizing prediction. The 2D outline is not cut-ready.'}</p></div>
           </section>
         </div>
+        {markerRevisions.length > 0 && openedManufacturing && <div hidden={workspaceTab !== 'manufacturing'}>
+          <Suspense fallback={<p role="status">Opening manufacturing…</p>}>
+            <ManufacturingPanel key={document.project.id} projectId={document.project.id} projectName={document.project.name}
+              revisionId={revision!.id} revisions={markerRevisions} onDirtyChange={setManufacturingDirty} onDownload={downloadBlob} />
+          </Suspense>
+        </div>}
       </>}
     </main>
     <footer className="storage-footer"><div><strong>Stored only in this browser</strong><span>Browser data can be cleared or lost. Exported packages are your backup. No account, upload or cloud sync.</span></div>
       {durability === 'granted' ? <span className="durability-status">Durable storage granted · still export backups</span> : durability === 'unavailable' ? <span className="durability-status">Durable storage unavailable</span> : <button onClick={() => void requestDurability()} disabled={controlsDisabled}>Request durable storage</button>}
     </footer>
-    {navigation && <UnsavedDialog navigation={navigation} busy={!!busy} cannotSave={formInvalid} error={error ?? (formInvalid ? 'Invalid entries cannot be saved. Keep editing or discard these uncommitted entries.' : null)} onSave={() => void saveAndContinue()} onDiscard={() => { const next = navigation; setNavigation(null); next.action(); }} onCancel={() => setNavigation(null)} />}
+    {navigation && <UnsavedDialog navigation={navigation} busy={!!busy} designDirty={dirty} manufacturingDirty={manufacturingDirty} cannotSave={formInvalid} error={error ?? (formInvalid ? 'Invalid entries cannot be saved. Keep editing or discard these uncommitted entries.' : null)} onSave={() => void saveAndContinue()} onDiscard={() => { const next = navigation; setNavigation(null); next.action(); }} onCancel={() => setNavigation(null)} />}
   </>;
 }
