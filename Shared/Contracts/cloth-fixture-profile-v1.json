@@ -1,0 +1,61 @@
+{
+  "id": "onyou-flex-bench-v1",
+  "solver": { "name": "mujoco", "version": "3.3.7" },
+  "material": {
+    "id": "cfda4bbb-9df4-428c-94bc-b81bf6b27a7a",
+    "revision": 1,
+    "name": "Synthetic isotropic shell",
+    "mapping": "mujoco-isotropic-thin-shell-v1",
+    "arealDensityKgM2": 0.18,
+    "thicknessM": 0.001,
+    "youngPa": 30000,
+    "poissonRatio": 0.3,
+    "stiffnessDampingS": 0.0005,
+    "slidingFriction": 0.25,
+    "calibration": "synthetic-uncalibrated"
+  },
+  "fixture": {
+    "frame": "right-handed-y-up-meters",
+    "initialYM": 1.16,
+    "planeYM": 0.98,
+    "couponWidthM": 0.32,
+    "couponLengthM": 0.36,
+    "couponDivisions": [8, 12],
+    "seamId": "side-right",
+    "clampEdgeId": "left-side",
+    "contactRadiusM": 0.0015,
+    "contactSolref": [0.002, 1],
+    "contactSolimp": [0.95, 0.99, 0.0001, 0.5, 2],
+    "seamSolref": [0.004, 1],
+    "seamSolimp": [0.995, 0.995, 0.001, 0.5, 2],
+    "clampSolref": [0.003, 1],
+    "clampSolimp": [0.9995, 0.9995, 0.001, 0.5, 2],
+    "couponElasticity": "both",
+    "stitchedElasticity": "stretch",
+    "collisionScope": "plane-only-no-self-or-inter-panel-contact",
+    "referenceRole": "authored-reference-provenance-only"
+  },
+  "integration": {
+    "gravityMPerS2": [0, -9.81, 0],
+    "integrator": "implicitfast",
+    "constraintSolver": "CG",
+    "jacobian": "sparse",
+    "iterations": 40,
+    "tolerance": 1e-8,
+    "timeStepsS": [0.0001, 0.00005],
+    "horizonS": 0.3,
+    "maxVertices": 2000,
+    "maxTriangles": 4000
+  },
+  "limits": {
+    "minDisplacementM": 0.01,
+    "minEdgeChange": 0.0001,
+    "minEdgeRatio": 0.65,
+    "maxEdgeRatio": 1.35,
+    "minTriangleAreaRatio": 0.3,
+    "maxPinErrorM": 0.00001,
+    "maxPlanePenetrationM": 0.0015,
+    "maxSeamGapM": 0.001,
+    "maxSpeedMPerS": 10
+  }
+}
