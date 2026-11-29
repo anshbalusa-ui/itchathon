@@ -3,6 +3,7 @@ import addFormats from 'ajv-formats';
 import materialRevisionSchema from '../../../Shared/Contracts/material-revision.schema.json';
 import simulationInputSchema from '../../../Shared/Contracts/simulation-input.schema.json';
 import simulationResultSchema from '../../../Shared/Contracts/simulation-result.schema.json';
+import clothExperimentSchema from '../../../Shared/Contracts/cloth-experiment.schema.json';
 import garmentSpecificationSchema from '../../../Shared/Contracts/garment-specification.schema.json';
 import simulationRunSchema from '../../../Shared/Contracts/simulation-run.schema.json';
 import patternDefinitionSchema from '../../../Shared/Contracts/pattern-definition.schema.json';
@@ -15,6 +16,8 @@ import type { FitModelRevision, Library, MeshAssetDescriptor, ParametricGarmentR
 import { validateDevelopment } from '../domain/development';
 import { validateModelInput, validateParametricRevision } from '../domain/validation';
 import { pointOnEdge, validatePattern } from '../patterns/generator';
+import { canonicalJSON as canonical } from '../domain/canonical-json';
+import { sha256Text as sha } from '../domain/exchange-mesh';
 
 export type MaterialRevision = {
   schemaVersion: 1; id: UUID; revision: number; name: string; visual: { color: `#${string}` };
@@ -50,17 +53,7 @@ export type SimulationRun = {
 };
 export type SimulationResult = { schemaVersion: 1; id: UUID; runId: UUID; inputId: UUID; inputHash: string; scope: 'panel-contact-experiment'; status: 'completed' | 'failed' | 'unsupported' | 'canceled'; validation: 'experimental-only' | 'not-validated'; geometry: { pieceId: string; vertices: [number, number, number][]; triangles: [number, number, number][] }[] | null; diagnostics: { message: string; evidence: string[] }; hashes: SimulationInput['source']['hashes'] };
 
-const encoder = new TextEncoder();
-async function sha(data: string): Promise<string> { const digest = await crypto.subtle.digest('SHA-256', encoder.encode(data)); return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, '0')).join(''); }
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(item => canonical(item)).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(',')}}`;
-  }
-  const encoded = JSON.stringify(value);
-  if (encoded === undefined) throw new TypeError('Simulation canonical data contains a non-JSON value.');
-  return encoded;
-}
+export function hashSimulationRecord(value: unknown): Promise<string> { return sha(canonical(value)); }
 
 const ajv = new Ajv({ allErrors: true, strict: true });
 addFormats(ajv);
@@ -74,6 +67,11 @@ const validateInputContract = ajv.compile(simulationInputSchema);
 const validateResultContract = ajv.compile(simulationResultSchema);
 const validateRunContract = ajv.compile(simulationRunSchema);
 const validateMaterialContract = ajv.compile(materialRevisionSchema);
+const validateClothContract = ajv.compile(clothExperimentSchema);
+
+export function validateClothArtifactShape(value: unknown): void {
+  if (!validateClothContract(value)) throw new TypeError(`Invalid cloth artifact: ${ajv.errorsText(validateClothContract.errors)}`);
+}
 function distance(a: Vec2, b: Vec2): number { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
 function edgePolyline(piece: PatternPiece, edgeIds: string[]): Vec2[] {
   const points: Vec2[] = [];

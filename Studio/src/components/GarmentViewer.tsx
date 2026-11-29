@@ -5,6 +5,7 @@ import {
   Color,
   DirectionalLight,
   DoubleSide,
+  GridHelper,
   Group,
   Mesh,
   MeshBasicMaterial,
@@ -17,7 +18,8 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { AdmittedMesh, FitModelRevision, GarmentRevision } from '../domain/types';
 import { createExperimentalGeometry, createGarmentGeometry, createModelGeometry, type PreviewModelGeometry } from '../rendering/preview';
-import { experimentSourceKey, type ExperimentalInspection } from '../domain/experiments';
+import { experimentSourceKey, inspectionTitle, type ExperimentalInspection } from '../domain/experiment-inspection';
+import clothProfile from '../../../Shared/Contracts/cloth-fixture-profile-v1.json';
 
 type View = 'front' | 'side' | 'back';
 interface Runtime {
@@ -36,6 +38,7 @@ interface Runtime {
   garmentMesh?: Mesh;
   comparisonMesh?: Mesh;
   experimentalMesh?: Mesh;
+  fixtureGrid?: GridHelper;
 }
 
 export interface GarmentViewerProps {
@@ -121,8 +124,8 @@ export function GarmentViewer({ revision, model, meshes, selectedSizeId, compari
       const changed = () => { setView(null); render(); };
       controls.addEventListener('change', changed);
       resizeObserver = new ResizeObserver(() => {
-        const width = Math.max(viewport.clientWidth, 1);
-        const height = Math.max(viewport.clientHeight, 1);
+        const width = viewport.clientWidth, height = viewport.clientHeight;
+        if (width < 1 || height < 1) return; // The design stays mounted while Manufacturing is shown.
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
         renderer?.setSize(width, height, false);
@@ -152,6 +155,7 @@ export function GarmentViewer({ revision, model, meshes, selectedSizeId, compari
       runtime.garmentMesh?.geometry.dispose();
       runtime.comparisonMesh?.geometry.dispose();
       runtime.experimentalMesh?.geometry.dispose();
+      runtime.fixtureGrid?.dispose();
       runtime.bodyMaterial.dispose();
       runtime.shortsMaterial.dispose();
       runtime.garmentMaterial.dispose();
@@ -244,6 +248,9 @@ export function GarmentViewer({ revision, model, meshes, selectedSizeId, compari
     setExperimentalShown(false); setExperimentalError(null);
     if (runtime.garmentMesh) runtime.garmentMesh.visible = true;
     if (runtime.comparisonMesh) runtime.comparisonMesh.visible = true;
+    if (runtime.bodyMesh) runtime.bodyMesh.visible = true;
+    if (runtime.shortsMesh) runtime.shortsMesh.visible = true;
+    if (runtime.fixtureGrid) runtime.fixtureGrid.visible = false;
     runtime.garmentMaterial.color.set(revision.visualMaterial.color);
     if (experiment) {
       try {
@@ -254,6 +261,16 @@ export function GarmentViewer({ revision, model, meshes, selectedSizeId, compari
         runtime.group.add(runtime.experimentalMesh);
         if (runtime.garmentMesh) runtime.garmentMesh.visible = false;
         if (runtime.comparisonMesh) runtime.comparisonMesh.visible = false;
+        if (experiment.kind !== 'contact-component') {
+          if (!runtime.fixtureGrid) {
+            runtime.fixtureGrid = new GridHelper(1.5, 15, 0x9eaaa2, 0xd8dcd6);
+            runtime.fixtureGrid.position.y = clothProfile.fixture.planeYM;
+            runtime.group.add(runtime.fixtureGrid);
+          }
+          runtime.fixtureGrid.visible = true;
+          if (runtime.bodyMesh) runtime.bodyMesh.visible = false;
+          if (runtime.shortsMesh) runtime.shortsMesh.visible = false;
+        }
         setExperimentalShown(true);
       } catch (cause) { setExperimentalError(cause instanceof Error ? cause.message : 'Experimental geometry is unavailable.'); }
     }
@@ -302,8 +319,9 @@ export function GarmentViewer({ revision, model, meshes, selectedSizeId, compari
     runtime.controls.update();
   };
 
+  const shown = experimentalShown ? experiment : null;
   return <section className="preview-panel" aria-label="3D garment preview">
-    <div className="panel-heading viewer-heading"><h2>{experimentalShown ? 'Experimental contact component' : '3D preview'}</h2><span>{model.name}{garmentInfo?.sizeLabel ? ` · ${garmentInfo.sizeLabel}` : ''}</span></div>
+    <div className="panel-heading viewer-heading"><h2>{shown ? inspectionTitle(shown.kind) : '3D preview'}</h2><span>{shown && shown.kind !== 'contact-component' ? 'Synthetic plane fixture' : `${model.name}${garmentInfo?.sizeLabel ? ` · ${garmentInfo.sizeLabel}` : ''}`}</span></div>
     <div className="viewer-controls" role="group" aria-label="3D view controls">
       <button type="button" disabled={!!error || !stats} aria-pressed={view === 'front'} onClick={() => setPreset('front')}>Front</button>
       <button type="button" disabled={!!error || !stats} aria-pressed={view === 'side'} onClick={() => setPreset('side')}>Side</button>
@@ -311,11 +329,19 @@ export function GarmentViewer({ revision, model, meshes, selectedSizeId, compari
       <button type="button" disabled={!!error || !stats} onClick={reset}>Reset</button>
     </div>
     <div className="drawing-surface viewer-surface">
-      <canvas ref={canvasRef} tabIndex={0} onKeyDown={onKeyDown} data-preview-kind={experimentalShown ? 'contact-component' : 'illustrative'} data-result-id={experimentalShown ? experiment?.result.id : undefined} aria-label={`3D ${experimentalShown ? 'unsewn experimental panel' : 'preview of ' + revision.name} on ${model.name}. Drag to orbit, scroll to zoom; focus and use arrow keys to orbit, plus or minus to zoom, Home to reset.`} style={{ display: 'block', width: '100%', height: '100%', minWidth: 0, minHeight: 0, outlineOffset: -3 }} />
+      <canvas ref={canvasRef} tabIndex={0} onKeyDown={onKeyDown} data-preview-kind={shown?.kind ?? 'illustrative'} data-result-id={shown ? shown.kind === 'contact-component' ? shown.result.id : shown.run.id : undefined} aria-label={`3D ${shown ? inspectionTitle(shown.kind) : `preview of ${revision.name} on ${model.name}`}. Drag to orbit, scroll to zoom; focus and use arrow keys to orbit, plus or minus to zoom, Home to reset.`} style={{ display: 'block', width: '100%', height: '100%', minWidth: 0, minHeight: 0, outlineOffset: -3 }} />
       {error && <p role="alert" style={{ position: 'absolute', inset: 'auto 1rem 1rem', padding: '0.75rem', background: '#fff', color: '#8b1e1e' }}>3D preview unavailable: {error}</p>}
       {!error && !stats && <p role="status" style={{ position: 'absolute', inset: '1rem auto auto 1rem' }}>Loading 3D preview…</p>}
     </div>
-    {stats && <div className="panel-caption viewer-caption"><p aria-live="polite">{model.name} · {stats.heightM.toFixed(2)} m · {stats.bodyVertexCount.toLocaleString()} vertices · mesh <code>{stats.bodyHash.slice(0, 12)}</code></p><p>Drag to orbit · Scroll to zoom · Keyboard: arrows, + / −, Home</p>{experimentalShown ? <p>Imported contact component · {experiment?.pieceId} · run {experiment?.run.id.slice(0, 8)}. Not a sewn shirt, cloth drape or fit prediction.</p> : garmentInfo?.sizeLabel && <p>Garment: {garmentInfo.sizeLabel} · {revision.id.slice(0, 8)} · dimensions independent of model</p>}{!experimentalShown && comparison && <p className="comparison-key">Wireframe: compared revision / size · same model, rigid anchor and camera</p>}{comparisonError && <p role="alert">Comparison unavailable: {comparisonError}</p>}{experimentalError && <p role="alert">Experimental result not shown: {experimentalError}</p>}{!experimentalShown && garmentInfo && <details><summary>Preview assumptions</summary><ul>{garmentInfo.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></details>}</div>}
+    {stats && <div className="panel-caption viewer-caption">
+      {(!shown || shown.kind === 'contact-component') && <p aria-live="polite">{model.name} · {stats.heightM.toFixed(2)} m · {stats.bodyVertexCount.toLocaleString()} vertices · mesh <code>{stats.bodyHash.slice(0, 12)}</code></p>}
+      <p>Drag to orbit · Scroll to zoom · Keyboard: arrows, + / −, Home</p>
+      {shown ? <p>{inspectionTitle(shown.kind)} · run {shown.run.id.slice(0, 8)}. {shown.kind === 'contact-component' ? 'Rigid panel on the authored reference.' : 'Computed on the plane fixture; the source reference is not the collider.'} Not a sewn shirt or fit prediction.</p> : garmentInfo?.sizeLabel && <p>Garment: {garmentInfo.sizeLabel} · {revision.id.slice(0, 8)} · dimensions independent of model</p>}
+      {!shown && comparison && <p className="comparison-key">Wireframe: compared revision / size · same model, rigid anchor and camera</p>}
+      {comparisonError && <p role="alert">Comparison unavailable: {comparisonError}</p>}
+      {experimentalError && <p role="alert">Experimental result not shown: {experimentalError}</p>}
+      {!shown && garmentInfo && <details><summary>Preview assumptions</summary><ul>{garmentInfo.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></details>}
+    </div>}
   </section>;
 }
 
