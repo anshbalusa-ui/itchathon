@@ -1,7 +1,7 @@
 # Latest OnYou Meeting — Source Transcript
 
-**Source:** `Pasted text(3).txt`, received 2026-12-06.  
-**Transcript note:** This is the source speech-to-text transcript, preserved without editorial cleanup. It has no speaker labels and contains transcription errors. The meeting date is not explicitly spoken in the recording.
+**Source:** `Pasted text(3).txt`, received 2026-12-06.
+**Transcript note:** The following is the original speech-to-text content, preserved verbatim. It has no speaker labels and contains transcription errors. The meeting date is not explicitly spoken in the recording.
 
 ---
 
@@ -41,13 +41,13 @@ If I could put more on the phone, then you'd have to put. You'd have to have som
 
 Realistically, it's way easier to just have another person hold it for you. Anyone who's actually buying something like this, they're going to have someone else, girlfriend, wife, brother, sister, store owner. Literally, whoever's wanting you to use this product is going to help you do that, right?
 
-I feel like we could do Helper first or self-guided. Or tell them. Because low-key, it's hella inconvenient. Because if you had a tripod, you set it up, it's going to miss your legs and stuff. Exactly.
+I feel like we could do Helper first. Helper first or self-guided. Or tell them. Because low-key, it's hella inconvenient. Because if you had a tripod, you set it up, it's going to miss your legs and stuff. Exactly.
 
 Then what? You have to move it down, move it up. No one's doing all that, right? No one's doing that.
 
 Let's do Helper first right now, and then let's have a beta version of Spoken Cues, but just not maintaining it. It's there just to be there. Formality.
 
-The next thing it's saying is the scan reliability. It said your version had better pause, cancel, retake handling. Let's see what else. 3D box and haptics. Just that bounding box. I love the whole UI. It was beautiful.
+The next thing it's saying is the scan reliability. It said your version had better pause, cancel, retake handling.Let's see what else. 3D box and haptics. Just that bounding box. I love the whole UI. It was beautiful.
 
 I don't know. I think both of our versions had it. Let's just keep that.
 
@@ -81,7 +81,7 @@ There are different portions. Some parts of the product work for the enterprise 
 
 That's an advertising model too. Perfect. I wanna see how it. What if you could do a scroll thing? You scroll, and then it's your avatar wearing a different outfit. The score, and it keeps changing it. You're wearing a different outfit. We got you to do that.
 
-There's a hot button. You wanna buy it, and then you just buy it through the app. Because the scrolling gets you. Right? This looks so good. Share it to Instagram. Share it to TikTok, whatever, on the whole thing. Super long term, but that's a direction. That is good. That is actually good.
+There's a hot button. You wanna buy it, and then you just buy it through the app. Because the scrolling gets you. Right? This looks so good. Share it to Instagram. Share it to TikTok, whatever, on the whole thing. Super long term, but it's a direction. That is good. That is actually good.
 
 I was thinking Closet, and that's what the AI called it. It's a great idea. Cost me a call Closet. Two options. Do you wanna just keep it like a normal list of. Or do you want to do an actual graphic, like a closet and hangers, a whole thing? We could try that. I think if we bump it up to max or something and try, it'll do a good one. You can swip through your closet and it'll just be a whole thing, right? It'd be so cool. That's sick, bro.
 
@@ -111,4 +111,4 @@ I feel like what we have going right now, LiDAR, let's keep perfecting that, kee
 
 Second priority is going to be getting the pattern to piece of clothing, clothing on person, and that's it. This flow, if we can build it, and accounts is really easy. It shouldn't take more than 30 minutes.
 
-It's these three or four things, if we can get down, that's a good MVP: pattern, trying on, and that's it. Having some more accounts, so some sort of backend, right? I recorded all this. I'll push it even to GitHub so your model has the context. See you, bro. Bye.
+It's these three or four things, if we can get down, that's a good MVP: pattern, trying on, and that's it. Having some more accounts, so some sort of backend, right? I recorded all this. I'll push it even to GitHub so your model has the context. See you, bro. Bye. 
