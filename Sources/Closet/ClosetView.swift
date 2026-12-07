@@ -28,6 +28,14 @@ struct ClosetView: View {
     }
     .navigationTitle("Closet")
     .toolbar {
+      ToolbarItem(placement: .topBarLeading) {
+        NavigationLink {
+          BrandGarmentView(scans: scans)
+        } label: {
+          Label("Published garments", systemImage: "tshirt.circle")
+        }
+        .accessibilityIdentifier("closet.publishedGarments")
+      }
       ToolbarItem(placement: .primaryAction) {
         Button("Add clothes", systemImage: "plus") { adding = true }
           .accessibilityIdentifier("closet.add.toolbar")
