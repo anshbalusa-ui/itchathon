@@ -1,8 +1,10 @@
 #if DEBUG
 import CryptoKit
 import Foundation
+import Metal
 import SceneKit
 import simd
+import UIKit
 import XCTest
 @testable import FitCheck
 
@@ -256,6 +258,84 @@ final class PreparedGarmentTests: XCTestCase {
         XCTAssertEqual(restored.id, admitted.id)
         XCTAssertEqual(restored.packageBytes, original)
         XCTAssertEqual(restored.prepared?.texture?.sha256, admitted.prepared?.texture?.sha256)
+    }
+
+    @MainActor
+    func testConvertedOBJWithNativeStoreAndRenderer() async throws {
+        guard let export = Bundle(for: Self.self).url(forResource: "OnYou-MVP", withExtension: "onyougarment") else {
+            throw XCTSkip("Stage the exact output of Tools/PreparedGarment/verify_export.py in this test bundle.")
+        }
+        let original = try Data(contentsOf: export)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BrandGarmentStore(root: root)
+        await store.importPackage(at: export)
+        XCTAssertNil(store.error)
+        let accepted = try XCTUnwrap(store.garments.first)
+
+        var invalid = try object(original)
+        var material = try XCTUnwrap(invalid["visualMaterial"] as? [String: Any])
+        material.removeValue(forKey: "texture")
+        invalid["visualMaterial"] = material
+        let invalidURL = root.appendingPathComponent("damaged.onyougarment")
+        try bytes(invalid).write(to: invalidURL)
+        await store.importPackage(at: invalidURL)
+        XCTAssertEqual(store.error, PublishedGarmentFailure.texture.errorDescription)
+
+        let garment = try XCTUnwrap(BrandGarmentStore(root: root).garments.first)
+        let source = try decode(fixture())
+        let prepared = try XCTUnwrap(garment.prepared)
+        let texture = try XCTUnwrap(prepared.texture)
+        let sourceTexture = try XCTUnwrap(source.prepared?.texture)
+        XCTAssertEqual(garment.id, accepted.id)
+        XCTAssertEqual(garment.packageBytes, original)
+        XCTAssertEqual(prepared.packageSHA256, digest(original))
+        XCTAssertEqual(garment.publicationID.uuidString, "40000000-0000-4000-8000-000000000031")
+        XCTAssertEqual(garment.revisionID.uuidString, "40000000-0000-4000-8000-000000000033")
+        XCTAssertEqual(garment.sizeID, source.sizeID)
+        XCTAssertEqual(garment.sizeLabel, "Roomy")
+        XCTAssertEqual(prepared.highShoulder, .zero)
+        XCTAssertEqual(prepared.referencePoseID, "authored-standing-v1")
+        XCTAssertEqual(texture.sha256, sourceTexture.sha256)
+        XCTAssertEqual(garment.indices.count, 4_050 * 3)
+        XCTAssertEqual(garment.indices.count, source.indices.count)
+        for (corner, (a, b)) in zip(garment.indices, source.indices).enumerated() {
+            let converted = garment.vertices[Int(a)], expected = source.vertices[Int(b)]
+            guard simd_distance(converted.position, expected.position) <= 1e-6,
+                  simd_distance(converted.normal, expected.normal) <= 1e-6,
+                  texture.texcoords[Int(a)] == sourceTexture.texcoords[Int(b)] else {
+                return XCTFail("Decoded position, winding, normal or UV changed at triangle corner \(corner)")
+            }
+        }
+
+        let scene = PublishedGarmentScene.make(for: garment)
+        let node = try XCTUnwrap(scene.rootNode.childNode(withName: "published-garment", recursively: false))
+        let camera = try XCTUnwrap(scene.rootNode.childNode(withName: "published-garment-camera", recursively: false))
+        let bounds = node.boundingBox
+        XCTAssertEqual(bounds.max.x - bounds.min.x, 0.792, accuracy: 1e-6)
+        XCTAssertEqual(bounds.max.y - bounds.min.y, 0.7625, accuracy: 1e-6)
+        XCTAssertEqual(bounds.max.z - bounds.min.z, 0.313742188, accuracy: 1e-6)
+        let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+        renderer.scene = scene
+        renderer.pointOfView = camera
+        renderer.autoenablesDefaultLighting = true
+        func capture(_ name: String) throws -> Data {
+            let image = renderer.snapshot(atTime: 0, with: CGSize(width: 420, height: 420), antialiasingMode: .none)
+            let evidence = XCTAttachment(image: image)
+            evidence.name = name
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            return try XCTUnwrap(image.pngData())
+        }
+        let front = try capture("converted-OBJ-native-front")
+        camera.position.z = -2.8
+        camera.eulerAngles.y = .pi
+        let back = try capture("converted-OBJ-native-back")
+        node.isHidden = true
+        XCTAssertNotEqual(try capture("converted-OBJ-native-hidden"), back)
+        node.isHidden = false
+        XCTAssertEqual(try capture("converted-OBJ-native-shown"), back)
+        XCTAssertNotEqual(front, back)
     }
 }
 #endif

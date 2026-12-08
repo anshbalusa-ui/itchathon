@@ -19,7 +19,24 @@ final class PreparedGarmentUITests: XCTestCase {
         let fixtureItem = app.descendants(matching: .any)["brandGarment.item.40000000-0000-4000-8000-000000000011"].firstMatch
         XCTAssertTrue(fixtureItem.waitForExistence(timeout: 15), "The real bundled package should be admitted by the import store.")
         fixtureItem.tap()
+        try verifyFixturePreview(in: app)
 
+
+        app.buttons["Source and integrity"].tap()
+        let preparedIdentity = app.staticTexts["brandGarment.preparedIdentity"]
+        XCTAssertTrue(preparedIdentity.waitForExistence(timeout: 5))
+        XCTAssertTrue(preparedIdentity.label.contains("Package SHA-256"))
+        XCTAssertTrue(app.staticTexts["brandGarment.preparedSource"].label.contains("licensed-pattern-fixture"))
+        XCTAssertTrue(app.staticTexts["brandGarment.sourceProvenance"].label.contains("CC0-1.0"))
+        XCTAssertTrue(app.staticTexts["brandGarment.materialName"].exists)
+        XCTAssertTrue(app.staticTexts["brandGarment.highShoulder"].label.contains("(0, 0, 0) m"))
+        XCTAssertTrue(app.staticTexts["brandGarment.textureHash"].exists)
+        XCTAssertTrue(app.staticTexts["brandGarment.sizeIdentity"].label.contains("Size ID"))
+        XCTAssertTrue(app.staticTexts["brandGarment.publicationIdentity"].label.contains("Publication"))
+    }
+
+    @MainActor
+    private func verifyFixturePreview(in app: XCUIApplication) throws {
         let scene = app.descendants(matching: .any)["brandGarment.scene"]
         XCTAssertTrue(scene.waitForExistence(timeout: 10))
         XCTAssertEqual(scene.value as? String, "front")
@@ -102,18 +119,6 @@ final class PreparedGarmentUITests: XCTestCase {
         let afterZoom = try cropScene(afterGesture)
         XCTAssertNotEqual(UIImage(cgImage: afterOrbit).pngData(), UIImage(cgImage: afterZoom).pngData(),
                           "Pinching must change the rendered view independently of orbit.")
-
-        app.buttons["Source and integrity"].tap()
-        let preparedIdentity = app.staticTexts["brandGarment.preparedIdentity"]
-        XCTAssertTrue(preparedIdentity.waitForExistence(timeout: 5))
-        XCTAssertTrue(preparedIdentity.label.contains("Package SHA-256"))
-        XCTAssertTrue(app.staticTexts["brandGarment.preparedSource"].label.contains("licensed-pattern-fixture"))
-        XCTAssertTrue(app.staticTexts["brandGarment.sourceProvenance"].label.contains("CC0-1.0"))
-        XCTAssertTrue(app.staticTexts["brandGarment.materialName"].exists)
-        XCTAssertTrue(app.staticTexts["brandGarment.highShoulder"].label.contains("(0, 0, 0) m"))
-        XCTAssertTrue(app.staticTexts["brandGarment.textureHash"].exists)
-        XCTAssertTrue(app.staticTexts["brandGarment.sizeIdentity"].label.contains("Size ID"))
-        XCTAssertTrue(app.staticTexts["brandGarment.publicationIdentity"].label.contains("Publication"))
     }
 
     @MainActor
@@ -121,7 +126,7 @@ final class PreparedGarmentUITests: XCTestCase {
         let environment = ProcessInfo.processInfo.environment
         guard let packageHash = environment["ONYOU_PREPARED_FILES_SHA256"],
               let publicationID = environment["ONYOU_PREPARED_FILES_ID"] else {
-            throw XCTSkip("Stage a uniquely identified prepared fixture and an unsupported-version file in the simulator Files provider.")
+            throw XCTSkip("Stage the verified OBJ export and the two invalid replacements in the simulator Files provider.")
         }
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -164,17 +169,33 @@ final class PreparedGarmentUITests: XCTestCase {
         XCTAssertFalse(item.exists, "The Files transfer must create a new publication, not open the Debug fixture.")
         select("OnYou-MVP")
         XCTAssertTrue(item.waitForExistence(timeout: 12))
-        select("OnYou-invalid")
-        let rejection = app.alerts["Published garment"]
-        XCTAssertTrue(rejection.waitForExistence(timeout: 10))
-        XCTAssertTrue(rejection.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "package version is not supported")).firstMatch.exists)
-        rejection.buttons["OK"].tap()
-        XCTAssertTrue(item.exists)
+        for (file, reason) in [("OnYou-invalid", "package version is not supported"),
+                               ("OnYou-bad-texture", "texture is missing, damaged or unsupported")] {
+            select(file)
+            let rejection = app.alerts["Published garment"]
+            XCTAssertTrue(rejection.waitForExistence(timeout: 10))
+            XCTAssertTrue(rejection.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", reason)).firstMatch.exists)
+            rejection.buttons["OK"].tap()
+            XCTAssertTrue(item.exists)
+        }
         app.terminate()
         app.launch()
         openPublished()
         item.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["brandGarment.scene"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["OBJ round-trip fixture tee"].waitForExistence(timeout: 10))
+        try verifyFixturePreview(in: app)
+        app.buttons["brandGarment.back"].tap()
+        let rear = XCTAttachment(screenshot: app.screenshot())
+        rear.name = "converted-garment-back"
+        rear.lifetime = .keepAlways
+        add(rear)
+        let visibility = app.buttons["brandGarment.visibility"]
+        visibility.tap()
+        let hidden = XCTAttachment(screenshot: app.screenshot())
+        hidden.name = "converted-garment-hidden"
+        hidden.lifetime = .keepAlways
+        add(hidden)
+        visibility.tap()
         if !app.buttons["Source and integrity"].isHittable { app.swipeUp(velocity: .slow) }
         app.buttons["Source and integrity"].tap()
         let identity = app.staticTexts["brandGarment.preparedIdentity"]
@@ -186,6 +207,7 @@ final class PreparedGarmentUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Fixture · Tide shirt"].waitForExistence(timeout: 8))
         app.tabBars.buttons["Body"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["body.scene"].waitForExistence(timeout: 8))
+        app.terminate()
     }
 }
 #endif
