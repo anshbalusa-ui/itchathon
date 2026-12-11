@@ -1,0 +1,84 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.onyou.studio/published-garment-package-v2.schema.json",
+  "title": "PublishedGarmentPackage v2 — prepared T-shirt visual preview",
+  "description": "A self-contained, already-assembled garment. This JSON shape does not replace native byte, mesh, image, and integrity admission. No filename or URL may resolve another resource.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "schemaVersion", "id", "brand", "product", "size", "coordinates", "geometry", "referencePose", "anchors", "visualMaterial", "source", "preview"],
+  "properties": {
+    "format": { "const": "onyou-published-garment" },
+    "schemaVersion": { "const": 2 },
+    "id": { "$ref": "#/definitions/uuid" },
+    "brand": {
+      "type": "object", "additionalProperties": false, "required": ["id", "name"],
+      "properties": { "id": { "$ref": "#/definitions/uuid" }, "name": { "$ref": "#/definitions/name" } }
+    },
+    "product": {
+      "type": "object", "additionalProperties": false, "required": ["id", "name", "garmentRevisionId", "category"],
+      "properties": { "id": { "$ref": "#/definitions/uuid" }, "name": { "$ref": "#/definitions/name" }, "garmentRevisionId": { "$ref": "#/definitions/uuid" }, "category": { "const": "tee" } }
+    },
+    "size": {
+      "type": "object", "additionalProperties": false, "required": ["id", "label", "specificationRevisionId"],
+      "properties": { "id": { "$ref": "#/definitions/uuid" }, "label": { "$ref": "#/definitions/name" }, "specificationRevisionId": { "$ref": "#/definitions/uuid" } }
+    },
+    "coordinates": {
+      "type": "object", "additionalProperties": false,
+      "required": ["units", "handedness", "up", "front", "winding", "matrixOrder", "frameId", "garmentOrigin"],
+      "properties": {
+        "units": { "const": "m" }, "handedness": { "const": "right" }, "up": { "const": "+Y" }, "front": { "const": "+Z" },
+        "winding": { "const": "counter-clockwise" }, "matrixOrder": { "const": "column-major" },
+        "frameId": { "const": "onyou-y-up-m" }, "garmentOrigin": { "const": "high-shoulder" }
+      }
+    },
+    "geometry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "format", "byteLength", "sha256", "surfaceSha256", "vertexCount", "indexCount", "data"],
+      "properties": {
+        "id": { "$ref": "#/definitions/uuid" }, "format": { "enum": ["onyou-mesh-v1", "onyou-mesh-uv-v1"] },
+        "byteLength": { "type": "integer", "minimum": 1, "maximum": 3145728 },
+        "sha256": { "$ref": "#/definitions/hash" }, "surfaceSha256": { "$ref": "#/definitions/hash" },
+        "vertexCount": { "type": "integer", "minimum": 3, "maximum": 50000 },
+        "indexCount": { "type": "integer", "minimum": 3, "maximum": 300000, "multipleOf": 3 },
+        "data": { "type": "string", "minLength": 1, "maxLength": 3145728, "description": "Exact UTF-8 mesh JSON (format, flat positions, normals and triangle indices; UV format adds flat bottom-left-origin texcoords)." }
+      }
+    },
+    "referencePose": { "const": "authored-standing-v1" },
+    "anchors": {
+      "type": "object", "additionalProperties": false, "required": ["highShoulder"],
+      "properties": { "highShoulder": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "const": 0 } } }
+    },
+    "visualMaterial": {
+      "type": "object", "additionalProperties": false, "required": ["color", "name", "texture"],
+      "properties": {
+        "color": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
+        "name": { "oneOf": [{ "$ref": "#/definitions/name" }, { "type": "null" }] },
+        "texture": { "oneOf": [{ "$ref": "#/definitions/texture" }, { "type": "null" }] }
+      }
+    },
+    "source": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "label", "sha256", "tool", "rights"],
+      "properties": {
+        "kind": { "enum": ["licensed-pattern-fixture", "authorized-pattern"] },
+        "label": { "$ref": "#/definitions/name" }, "sha256": { "$ref": "#/definitions/hash" },
+        "tool": { "$ref": "#/definitions/name" }, "rights": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      }
+    },
+    "preview": { "const": "visual-preview-v1" }
+  },
+  "if": { "properties": { "visualMaterial": { "type": "object", "properties": { "texture": { "type": "null" } } } } },
+  "then": { "properties": { "geometry": { "type": "object", "properties": { "format": { "const": "onyou-mesh-v1" } } } } },
+  "else": { "properties": { "geometry": { "type": "object", "properties": { "format": { "const": "onyou-mesh-uv-v1" } } } } },
+  "definitions": {
+    "uuid": { "type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "texture": {
+      "type": "object", "additionalProperties": false, "required": ["format", "byteLength", "sha256", "data"],
+      "properties": {
+        "format": { "const": "png" }, "byteLength": { "type": "integer", "minimum": 1, "maximum": 4194304 }, "sha256": { "$ref": "#/definitions/hash" },
+        "data": { "type": "string", "minLength": 4, "maxLength": 5592408, "pattern": "^[A-Za-z0-9+/]+={0,2}$", "description": "Canonical base64 of one non-interlaced 8-bit RGB or RGBA PNG (up to 2048 × 2048; IHDR, IDAT, IEND only)." }
+      }
+    }
+  }
+}

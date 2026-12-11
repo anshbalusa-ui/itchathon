@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.onyou.studio/published-garment-package.schema.json",
+  "title": "PublishedGarmentPackage v1 — local illustrative preview only",
+  "type": "object", "additionalProperties": false,
+  "required": ["format", "schemaVersion", "id", "createdAt", "producer", "brand", "product", "size", "approval", "coordinates", "geometry", "reference", "garmentToReference", "visualMaterial", "preview", "templateSource"],
+  "properties": {
+    "format": { "const": "onyou-published-garment" }, "schemaVersion": { "const": 1 },
+    "id": { "$ref": "#/definitions/uuid" }, "createdAt": { "$ref": "#/definitions/time" },
+    "producer": { "type": "object", "additionalProperties": false, "required": ["name", "version"], "properties": { "name": { "const": "On You Studio" }, "version": { "const": "0.1.0" } } },
+    "brand": { "type": "object", "additionalProperties": false, "required": ["id", "name"], "properties": { "id": { "$ref": "#/definitions/uuid" }, "name": { "$ref": "#/definitions/name" } } },
+    "product": { "type": "object", "additionalProperties": false, "required": ["id", "name", "garmentRevisionId"], "properties": { "id": { "$ref": "#/definitions/uuid" }, "name": { "$ref": "#/definitions/name" }, "garmentRevisionId": { "$ref": "#/definitions/uuid" } } },
+    "size": { "type": "object", "additionalProperties": false, "required": ["id", "label", "specificationRevisionId"], "properties": { "id": { "$ref": "#/definitions/uuid" }, "label": { "$ref": "#/definitions/name" }, "specificationRevisionId": { "$ref": "#/definitions/uuid" } } },
+    "approval": { "type": "object", "additionalProperties": false, "required": ["approved", "approvedAt", "rights", "notice"], "properties": { "approved": { "const": true }, "approvedAt": { "$ref": "#/definitions/time" }, "rights": { "const": "publisher-declared-local-preview" }, "notice": { "type": "string", "minLength": 20, "maxLength": 2000 } } },
+    "coordinates": { "type": "object", "additionalProperties": false, "required": ["units", "handedness", "up", "front", "winding", "matrixOrder", "frameId", "garmentOrigin"], "properties": { "units": { "const": "m" }, "handedness": { "const": "right" }, "up": { "const": "+Y" }, "front": { "const": "+Z" }, "winding": { "const": "counter-clockwise" }, "matrixOrder": { "const": "column-major" }, "frameId": { "const": "onyou-y-up-m" }, "garmentOrigin": { "const": "high-shoulder" } } },
+    "geometry": { "type": "object", "additionalProperties": false, "required": ["id", "format", "byteLength", "sha256", "surfaceSha256", "vertexCount", "indexCount", "data"], "properties": { "id": { "$ref": "#/definitions/uuid" }, "format": { "const": "onyou-mesh-v1" }, "byteLength": { "type": "integer", "minimum": 1, "maximum": 3145728 }, "sha256": { "$ref": "#/definitions/hash" }, "surfaceSha256": { "$ref": "#/definitions/hash" }, "vertexCount": { "type": "integer", "minimum": 3, "maximum": 50000 }, "indexCount": { "type": "integer", "minimum": 3, "maximum": 300000 }, "data": { "type": "string", "minLength": 1, "maxLength": 3145728 } } },
+    "reference": { "type": "object", "additionalProperties": false, "required": ["modelRevisionId", "name", "poseId", "heightM", "sourceSha256", "bodySurfaceSha256", "baseGarmentSurfaceSha256"], "properties": { "modelRevisionId": { "enum": ["2c2b9358-8c8c-5146-829e-6d9415e86969", "b2f0c62c-9938-57ca-bc81-582fb12ba8ff"] }, "name": { "$ref": "#/definitions/name" }, "poseId": { "const": "authored-standing-v1" }, "heightM": { "type": "number", "minimum": 1, "maximum": 2.5 }, "sourceSha256": { "const": "6977bd1aeba54c9f4ef82f9d7f9b8b996d030b2758e226b61dcb9fbccfe4f6e9" }, "bodySurfaceSha256": { "$ref": "#/definitions/hash" }, "baseGarmentSurfaceSha256": { "$ref": "#/definitions/hash" } } },
+    "garmentToReference": { "type": "array", "minItems": 16, "maxItems": 16, "items": { "type": "number", "minimum": -10, "maximum": 10 } },
+    "visualMaterial": { "type": "object", "additionalProperties": false, "required": ["color"], "properties": { "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" } } },
+    "preview": { "type": "object", "additionalProperties": false, "required": ["kind", "adapter", "limitations"], "properties": { "kind": { "const": "illustrative" }, "adapter": { "const": "parametric-preview-v1" }, "limitations": { "type": "array", "minItems": 4, "maxItems": 4, "uniqueItems": true, "items": { "enum": ["Illustrative geometry; not cloth simulation or a fit prediction.", "Only the bundled authored reference pose is supported; personal-scan placement is unavailable.", "Body intersections may occur. No sizing recommendation or production validation.", "Rights are declared by the publisher, not independently verified."] } } } },
+    "templateSource": { "type": "object", "additionalProperties": false, "required": ["id", "version", "sha256", "license", "notice"], "properties": { "id": { "const": "8f014f10-1f76-4af7-a327-b2316f9c2f1a" }, "version": { "const": "2.0.0" }, "sha256": { "const": "4b323199f17e513bec2015b73ed4086f5a033b5255facf09717fa9bdf7930203" }, "license": { "const": "CC0-1.0" }, "notice": { "type": "string", "minLength": 20, "maxLength": 2000 } } }
+  },
+  "definitions": {
+    "uuid": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "time": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 100 }
+  }
+}
