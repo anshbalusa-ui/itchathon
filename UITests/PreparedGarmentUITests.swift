@@ -36,13 +36,13 @@ final class PreparedGarmentUITests: XCTestCase {
     }
 
     @MainActor
-    private func verifyFixturePreview(in app: XCUIApplication) throws {
+    private func verifyFixturePreview(in app: XCUIApplication, sizeLabel: String = "Roomy", hasYellowMark: Bool = true) throws {
         let scene = app.descendants(matching: .any)["brandGarment.scene"]
         XCTAssertTrue(scene.waitForExistence(timeout: 10))
         XCTAssertEqual(scene.value as? String, "front")
         let sizeLine = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "· size ")).firstMatch
         XCTAssertTrue(sizeLine.waitForExistence(timeout: 5))
-        XCTAssertTrue(sizeLine.label.contains("size Roomy"))
+        XCTAssertTrue(sizeLine.label.contains("size \(sizeLabel)"))
         XCTAssertEqual(app.staticTexts["brandGarment.previewDisclaimer"].label, "Visual preview — physical fit not verified.")
         XCTAssertTrue(app.staticTexts["brandGarment.nonpersonal"].label.contains("authored nonpersonal reference"))
         XCTAssertTrue(app.staticTexts["brandGarment.personalCompatibility"].exists)
@@ -99,7 +99,9 @@ final class PreparedGarmentUITests: XCTestCase {
         }
         XCTAssertGreaterThan(upperBadgePixels, 0, "The asymmetric orange badge must render in the upper half of the front garment.")
         XCTAssertGreaterThan(upperBadgePixels, lowerBadgePixels, "The OBJ/ImageIO V conversion must keep the badge above the garment midpoint.")
-        XCTAssertGreaterThan(upperYellowPixels, lowerYellowPixels, "The yellow mark must also appear above the garment midpoint.")
+        if hasYellowMark {
+            XCTAssertGreaterThan(upperYellowPixels, lowerYellowPixels, "The yellow mark must also appear above the garment midpoint.")
+        }
 
         let initial = XCTAttachment(screenshot: beforeGesture)
         initial.name = "prepared-garment-before-camera-gesture"
@@ -128,6 +130,22 @@ final class PreparedGarmentUITests: XCTestCase {
               let publicationID = environment["ONYOU_PREPARED_FILES_ID"] else {
             throw XCTSkip("Stage the verified OBJ export and the two invalid replacements in the simulator Files provider.")
         }
+        try verifyFilesImport(stem: "OnYou-MVP", invalidStem: "OnYou", title: "OBJ round-trip fixture tee",
+                              sizeLabel: "Roomy", publicationID: publicationID, packageHash: packageHash)
+    }
+
+    @MainActor
+    func testFilesImportsSewnTeeAndKeepsExactAsset() throws {
+        guard let packageHash = ProcessInfo.processInfo.environment["ONYOU_SEWN_FILES_SHA256"] else {
+            throw XCTSkip("Stage the sewn package and its two invalid replacements in the simulator Files provider.")
+        }
+        try verifyFilesImport(stem: "OnYou-Sewn-Tee", invalidStem: "OnYou-Sewn", title: "Digitally sewn CC0 tee",
+                              sizeLabel: "Base", publicationID: "40000000-0000-4000-8000-000000000041", packageHash: packageHash)
+    }
+
+    @MainActor
+    private func verifyFilesImport(stem: String, invalidStem: String, title: String, sizeLabel: String,
+                                   publicationID: String, packageHash: String) throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-onyou-tryon-fixture"]
@@ -167,10 +185,10 @@ final class PreparedGarmentUITests: XCTestCase {
         app.launch()
         openPublished()
         XCTAssertFalse(item.exists, "The Files transfer must create a new publication, not open the Debug fixture.")
-        select("OnYou-MVP")
+        select(stem)
         XCTAssertTrue(item.waitForExistence(timeout: 12))
-        for (file, reason) in [("OnYou-invalid", "package version is not supported"),
-                               ("OnYou-bad-texture", "texture is missing, damaged or unsupported")] {
+        for (file, reason) in [("\(invalidStem)-invalid", "package version is not supported"),
+                               ("\(invalidStem)-bad-texture", "texture is missing, damaged or unsupported")] {
             select(file)
             let rejection = app.alerts["Published garment"]
             XCTAssertTrue(rejection.waitForExistence(timeout: 10))
@@ -182,8 +200,8 @@ final class PreparedGarmentUITests: XCTestCase {
         app.launch()
         openPublished()
         item.tap()
-        XCTAssertTrue(app.navigationBars["OBJ round-trip fixture tee"].waitForExistence(timeout: 10))
-        try verifyFixturePreview(in: app)
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
+        try verifyFixturePreview(in: app, sizeLabel: sizeLabel, hasYellowMark: sizeLabel == "Roomy")
         app.buttons["brandGarment.back"].tap()
         let rear = XCTAttachment(screenshot: app.screenshot())
         rear.name = "converted-garment-back"
@@ -201,7 +219,7 @@ final class PreparedGarmentUITests: XCTestCase {
         let identity = app.staticTexts["brandGarment.preparedIdentity"]
         XCTAssertTrue(identity.waitForExistence(timeout: 10))
         XCTAssertTrue(identity.label.contains(packageHash))
-        XCTAssertTrue(app.staticTexts["brandGarment.sourceRevision"].label.contains("OnYou-MVP.onyougarment"))
+        XCTAssertTrue(app.staticTexts["brandGarment.sourceRevision"].label.contains("\(stem).onyougarment"))
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Fixture · Tide shirt"].waitForExistence(timeout: 8))

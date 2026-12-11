@@ -265,31 +265,11 @@ final class PreparedGarmentTests: XCTestCase {
         guard let export = Bundle(for: Self.self).url(forResource: "OnYou-MVP", withExtension: "onyougarment") else {
             throw XCTSkip("Stage the exact output of Tools/PreparedGarment/verify_export.py in this test bundle.")
         }
-        let original = try Data(contentsOf: export)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = BrandGarmentStore(root: root)
-        await store.importPackage(at: export)
-        XCTAssertNil(store.error)
-        let accepted = try XCTUnwrap(store.garments.first)
-
-        var invalid = try object(original)
-        var material = try XCTUnwrap(invalid["visualMaterial"] as? [String: Any])
-        material.removeValue(forKey: "texture")
-        invalid["visualMaterial"] = material
-        let invalidURL = root.appendingPathComponent("damaged.onyougarment")
-        try bytes(invalid).write(to: invalidURL)
-        await store.importPackage(at: invalidURL)
-        XCTAssertEqual(store.error, PublishedGarmentFailure.texture.errorDescription)
-
-        let garment = try XCTUnwrap(BrandGarmentStore(root: root).garments.first)
+        let garment = try await importAndReopenAfterDamagedReplacement(export)
         let source = try decode(fixture())
         let prepared = try XCTUnwrap(garment.prepared)
         let texture = try XCTUnwrap(prepared.texture)
         let sourceTexture = try XCTUnwrap(source.prepared?.texture)
-        XCTAssertEqual(garment.id, accepted.id)
-        XCTAssertEqual(garment.packageBytes, original)
-        XCTAssertEqual(prepared.packageSHA256, digest(original))
         XCTAssertEqual(garment.publicationID.uuidString, "40000000-0000-4000-8000-000000000031")
         XCTAssertEqual(garment.revisionID.uuidString, "40000000-0000-4000-8000-000000000033")
         XCTAssertEqual(garment.sizeID, source.sizeID)
@@ -308,13 +288,82 @@ final class PreparedGarmentTests: XCTestCase {
             }
         }
 
+        try verifyRenderedScene(garment, extents: SIMD3(0.792, 0.7625, 0.313742188), label: "converted-OBJ-native")
+    }
+
+    @MainActor
+    func testSewnTeeWithNativeStoreAndRenderer() async throws {
+        let bundle = Bundle(for: Self.self)
+        guard let export = bundle.url(forResource: "OnYou-Sewn-Tee", withExtension: "onyougarment") else {
+            throw XCTSkip("Stage the exact sewn package and preview-receipt.json in this test bundle.")
+        }
+        struct Receipt: Decodable {
+            let packageSha256: String
+            let geometrySha256: String
+            let surfaceSha256: String
+            let pngSha256: String
+            let extentsM: SIMD3<Float>
+            let vertices: Int
+            let triangles: Int
+        }
+        let receiptURL = try XCTUnwrap(bundle.url(forResource: "preview-receipt", withExtension: "json"))
+        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: receiptURL))
+        let garment = try await importAndReopenAfterDamagedReplacement(export)
+        let prepared = try XCTUnwrap(garment.prepared)
+        let texture = try XCTUnwrap(prepared.texture)
+        XCTAssertEqual(garment.publicationID.uuidString, "40000000-0000-4000-8000-000000000041")
+        XCTAssertEqual(garment.revisionID.uuidString, "40000000-0000-4000-8000-000000000043")
+        XCTAssertEqual(garment.sizeID.uuidString, "87B2596D-E5E3-48E7-9E34-4E6E7D186D22")
+        XCTAssertEqual(garment.sizeSpecificationRevisionID.uuidString, "8DEE9D49-D854-4756-BFBC-563C6309F511")
+        XCTAssertEqual(garment.sizeLabel, "Base")
+        XCTAssertEqual(prepared.highShoulder, .zero)
+        XCTAssertEqual(prepared.referencePoseID, "authored-standing-v1")
+        XCTAssertEqual(prepared.source.sha256, "e209c38bc25542f74ae5befcc00bcc33b90ea88aad0cdb798a7f4b4e3a5239e7")
+        XCTAssertEqual(prepared.packageSHA256, receipt.packageSha256)
+        XCTAssertEqual(garment.geometrySHA256, receipt.geometrySha256)
+        XCTAssertEqual(garment.surfaceSHA256, receipt.surfaceSha256)
+        XCTAssertEqual(texture.sha256, receipt.pngSha256)
+        XCTAssertEqual(garment.vertices.count, receipt.vertices)
+        XCTAssertEqual(garment.indices.count, receipt.triangles * 3)
+        try verifyRenderedScene(garment, extents: receipt.extentsM, label: "sewn-tee-native")
+    }
+
+    @MainActor
+    private func importAndReopenAfterDamagedReplacement(_ export: URL) async throws -> PublishedGarment {
+        let original = try Data(contentsOf: export)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BrandGarmentStore(root: root)
+        await store.importPackage(at: export)
+        XCTAssertNil(store.error)
+        let accepted = try XCTUnwrap(store.garments.first)
+
+        var invalid = try object(original)
+        var material = try XCTUnwrap(invalid["visualMaterial"] as? [String: Any])
+        material.removeValue(forKey: "texture")
+        invalid["visualMaterial"] = material
+        let invalidURL = root.appendingPathComponent("damaged.onyougarment")
+        try bytes(invalid).write(to: invalidURL)
+        await store.importPackage(at: invalidURL)
+        XCTAssertEqual(store.error, PublishedGarmentFailure.texture.errorDescription)
+
+        let reopened = BrandGarmentStore(root: root).garments
+        XCTAssertEqual(reopened.map(\.id), [accepted.id])
+        let garment = try XCTUnwrap(reopened.first)
+        XCTAssertEqual(garment.packageBytes, original)
+        XCTAssertEqual(garment.prepared?.packageSHA256, digest(original))
+        return garment
+    }
+
+    @MainActor
+    private func verifyRenderedScene(_ garment: PublishedGarment, extents: SIMD3<Float>, label: String) throws {
         let scene = PublishedGarmentScene.make(for: garment)
         let node = try XCTUnwrap(scene.rootNode.childNode(withName: "published-garment", recursively: false))
         let camera = try XCTUnwrap(scene.rootNode.childNode(withName: "published-garment-camera", recursively: false))
         let bounds = node.boundingBox
-        XCTAssertEqual(bounds.max.x - bounds.min.x, 0.792, accuracy: 1e-6)
-        XCTAssertEqual(bounds.max.y - bounds.min.y, 0.7625, accuracy: 1e-6)
-        XCTAssertEqual(bounds.max.z - bounds.min.z, 0.313742188, accuracy: 1e-6)
+        XCTAssertEqual(bounds.max.x - bounds.min.x, extents.x, accuracy: 1e-6)
+        XCTAssertEqual(bounds.max.y - bounds.min.y, extents.y, accuracy: 1e-6)
+        XCTAssertEqual(bounds.max.z - bounds.min.z, extents.z, accuracy: 1e-6)
         let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
         renderer.scene = scene
         renderer.pointOfView = camera
@@ -327,14 +376,14 @@ final class PreparedGarmentTests: XCTestCase {
             add(evidence)
             return try XCTUnwrap(image.pngData())
         }
-        let front = try capture("converted-OBJ-native-front")
+        let front = try capture("\(label)-front")
         camera.position.z = -2.8
         camera.eulerAngles.y = .pi
-        let back = try capture("converted-OBJ-native-back")
+        let back = try capture("\(label)-back")
         node.isHidden = true
-        XCTAssertNotEqual(try capture("converted-OBJ-native-hidden"), back)
+        XCTAssertNotEqual(try capture("\(label)-hidden"), back)
         node.isHidden = false
-        XCTAssertEqual(try capture("converted-OBJ-native-shown"), back)
+        XCTAssertEqual(try capture("\(label)-shown"), back)
         XCTAssertNotEqual(front, back)
     }
 }
