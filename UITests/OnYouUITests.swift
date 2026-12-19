@@ -35,6 +35,35 @@ final class OnYouUITests: XCTestCase {
   }
 
   @MainActor
+  func testReferenceAvatarRendersAndSupportsOrbitAndZoom() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["-onyou-tryon-fixture", "-onyou-fixture-scenario=missing-avatar"]
+    app.launch()
+    defer { app.terminate() }
+    let scene = app.descendants(matching: .any)["body.scene"]
+    let ready = NSPredicate(format: "value CONTAINS %@", "Height")
+    let expectation = XCTNSPredicateExpectation(predicate: ready, object: scene)
+    XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 15), .completed)
+    let frontImage = scene.screenshot().image
+    let front = try XCTUnwrap(frontImage.pngData())
+    let cg = try XCTUnwrap(frontImage.cgImage)
+    var pixels = [UInt8](repeating: 255, count: 48 * 48)
+    try pixels.withUnsafeMutableBytes { buffer in
+      let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 48, height: 48,
+        bitsPerComponent: 8, bytesPerRow: 48, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+      context.draw(cg, in: CGRect(x: 0, y: 0, width: 48, height: 48))
+    }
+    XCTAssertGreaterThan(pixels.filter { $0 < 120 }.count, 50, "The front view draws the shorts before any gesture")
+    let start = scene.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.46))
+    let end = scene.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.46))
+    start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+    let turn = try XCTUnwrap(scene.screenshot().image.pngData())
+    XCTAssertNotEqual(turn, front)
+    scene.pinch(withScale: 1.6, velocity: 1)
+    XCTAssertNotEqual(try XCTUnwrap(scene.screenshot().image.pngData()), turn)
+  }
+
+  @MainActor
   func testClosetOffersAutomaticScanWithoutMeasurementFields() {
     let app = XCUIApplication()
     app.launch()

@@ -125,6 +125,44 @@ final class TryOnSceneTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testNarrowScanViewportFitsWithoutStretchingProjection() async throws {
+    let url = try XCTUnwrap(Bundle.main.url(forResource: "synthetic-avatar-b", withExtension: "usdz",
+                                           subdirectory: "OnYouTryOnFixtures"))
+    let prepared = try await PreparedAvatarScene.load(url: url)
+    let coordinator = BodySceneView.Coordinator()
+    let view = SCNView(frame: CGRect(x: 0, y: 0, width: 620, height: 640))
+    coordinator.renderView = view
+    view.scene = coordinator.scene
+    view.pointOfView = coordinator.camera
+    coordinator.reduceMotion = true
+    coordinator.resize(view.bounds.size)
+    coordinator.updateScan(ScannedBodySource(url: url, scene: prepared))
+    let portraitDistance = coordinator.camera.position.z
+
+    view.frame.size.width = 180
+    coordinator.resize(view.bounds.size)
+    view.layoutIfNeeded()
+    XCTAssertGreaterThan(coordinator.camera.position.z, portraitDistance)
+    let height = coordinator.currentHeight
+    coordinator.camera.simdPosition.y = height * 0.51
+    let center = SCNVector3(0, height * 0.51, 0.035)
+    coordinator.camera.look(at: center)
+    // projectPoint uses the last rendered camera transform. Commit the new
+    // layout and render a frame because this test view has no window run loop.
+    SCNTransaction.flush()
+    _ = view.snapshot()
+    let midpoint = view.projectPoint(center)
+    let right = view.projectPoint(SCNVector3(0.10, center.y, center.z))
+    let up = view.projectPoint(SCNVector3(0, center.y + 0.10, center.z))
+    XCTAssertGreaterThan(abs(right.x - midpoint.x), 1)
+    XCTAssertEqual(abs(right.x - midpoint.x), abs(up.y - midpoint.y), accuracy: 0.25)
+    let halfWidth = prepared.calibration.size.x * prepared.calibration.scale / 2
+    let edge = view.projectPoint(SCNVector3(halfWidth, center.y, center.z))
+    // SceneKit projects in drawable coordinates, which can differ from UIKit points.
+    XCTAssertLessThan(abs(edge.x - midpoint.x), midpoint.x)
+  }
+
   private func clothPixels(_ image: UIImage) throws -> Int {
     let cg = try XCTUnwrap(image.cgImage)
     var pixels = [UInt8](repeating: 0,count: cg.width*cg.height*4)

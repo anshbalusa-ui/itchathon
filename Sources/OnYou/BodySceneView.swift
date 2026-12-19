@@ -16,18 +16,23 @@ struct BodySceneView: UIViewRepresentable {
   var cameraRequest: BodySceneCameraRequest? = nil
   var isActive = true
   var reduceMotion = false
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
   func makeCoordinator() -> Coordinator { Coordinator() }
 
   func makeUIView(context: Context) -> SCNView {
-    let view = SCNView()
+    let view = Viewport()
     view.scene = context.coordinator.scene
-    view.backgroundColor = .clear
+    view.backgroundColor = UIColor { traits in
+      traits.userInterfaceStyle == .dark ? UIColor(white: 0.12, alpha: 1) : UIColor(white: 0.965, alpha: 1)
+    }
     view.antialiasingMode = .multisampling4X
     view.rendersContinuously = false
     view.allowsCameraControl = true
     view.defaultCameraController.interactionMode = .orbitTurntable
-    view.defaultCameraController.inertiaEnabled = !reduceMotion
+    view.defaultCameraController.automaticTarget = false
+    view.defaultCameraController.inertiaEnabled = !(reduceMotion || systemReduceMotion)
     view.defaultCameraController.minimumHorizontalAngle = -360
     view.defaultCameraController.maximumHorizontalAngle = 360
     view.defaultCameraController.target = SCNVector3(0, 0.9, 0)
@@ -37,6 +42,7 @@ struct BodySceneView: UIViewRepresentable {
     view.cameraControlConfiguration.autoSwitchToFreeCamera = false
     view.pointOfView = context.coordinator.camera
     context.coordinator.renderView = view
+    view.resized = { [weak coordinator = context.coordinator] size in coordinator?.resize(size) }
     view.accessibilityCustomActions = context.coordinator.makeAccessibilityActions(for: view)
     context.coordinator.observeCameraGestures(in: view)
     view.isAccessibilityElement = true
@@ -58,9 +64,9 @@ struct BodySceneView: UIViewRepresentable {
 
   func updateUIView(_ view: SCNView, context: Context) {
     let c = context.coordinator
-    let height = scan?.referenceHeightCM ?? measurements.height
-    c.currentHeight = Float(height / 100)
-    c.isActive = isActive
+    let active = isActive && scenePhase == .active
+    let reduced = reduceMotion || systemReduceMotion
+    c.isActive = active
     if let scan {
       if c.loadedScan != scan || c.scannedNode == nil {
         c.updateScan(scan)
@@ -70,9 +76,9 @@ struct BodySceneView: UIViewRepresentable {
       c.update(measurements)
       view.pointOfView = c.camera
     }
-    c.updateTryOn(tryOn, showing: showingGarment, reduceMotion: reduceMotion)
-    c.scene.isPaused = !isActive
-    view.isPlaying = isActive && (c.isSettling || c.isCameraTransitioning)
+    c.updateTryOn(tryOn, showing: showingGarment, reduceMotion: reduced)
+    c.scene.isPaused = !active
+    view.isPlaying = active && (c.isSettling || c.isCameraTransitioning)
     if let request = cameraRequest, request.id != c.lastCameraRequest {
       c.lastCameraRequest = request.id
       switch request.action {
@@ -82,19 +88,33 @@ struct BodySceneView: UIViewRepresentable {
       case .reset: c.resetCamera(view, height: c.currentHeight)
       }
     }
-    view.defaultCameraController.inertiaEnabled = !reduceMotion
-    view.defaultCameraController.target = SCNVector3(0, c.currentHeight * 0.51, 0.035)
+    view.defaultCameraController.inertiaEnabled = !reduced
     c.body.geometry?.firstMaterial?.fillMode = wireframe ? .lines : .fill
-    let value = scan != nil ? "Textured body scan. Drag to rotate. Pinch to zoom."
-      : "Height \(measurements.height.formatted()) centimeters, chest \(measurements.chest.formatted()), waist \(measurements.waist.formatted()), hips \(measurements.hips.formatted())"
-    if view.accessibilityValue != value { view.accessibilityValue = value }
-    if c.failure != nil { view.accessibilityValue = c.failure }
+    c.wireframe = wireframe
+    c.updateAccessibility()
+  }
+
+  private final class Viewport: SCNView {
+    var resized: ((CGSize) -> Void)?
+    private var previousSize = CGSize.zero
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if let scale = window?.windowScene?.screen.nativeScale { contentScaleFactor = scale }
+    }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard bounds.size != previousSize else { return }
+      previousSize = bounds.size
+      resized?(bounds.size)
+    }
   }
 
   @MainActor final class Coordinator: NSObject {
     var scene = SCNScene()
     var body = SCNNode()
-    var shorts = SCNNode()
+    var wireframe = false
     var camera = SCNNode()
     var loadedScan: ScannedBodySource?
     var scannedNode: SCNNode?
@@ -174,53 +194,33 @@ struct BodySceneView: UIViewRepresentable {
       isCameraTransitioning = false
       renderView?.isPlaying = isActive && isSettling
     }
-    private var attemptedExampleLoad = false
-    private var assets: HumanShowcaseMeshes?
-    private var kernel: BodyShapeKernel?
+    private var referenceTask: Task<Void, Never>?
+    private var referenceElements: [SCNGeometryElement]?
+    private var viewportAspect: Float = 1
+    private var orbitRadius: Float = 0
+    private static let fieldOfView: Float = 33
 
     override init() {
       super.init()
       scene.rootNode.addChildNode(body)
-      scene.rootNode.addChildNode(shorts)
+      body.name = "avatar.reference"
       camera.camera = SCNCamera()
-      camera.camera?.fieldOfView = 33
+      camera.camera?.projectionDirection = .vertical
+      camera.camera?.fieldOfView = CGFloat(Self.fieldOfView)
       camera.camera?.zNear = 0.05
       camera.camera?.zFar = 30
       camera.camera?.wantsHDR = false
       camera.camera?.wantsExposureAdaptation = false
       scene.rootNode.addChildNode(camera)
-      let ambient = SCNNode()
-      ambient.light = SCNLight()
-      ambient.light?.type = .ambient
-      ambient.light?.intensity = 350
-      ambient.light?.color = UIColor(white: 0.95, alpha: 1)
-      scene.rootNode.addChildNode(ambient)
-      let key = SCNNode()
-      key.light = SCNLight()
-      key.light?.type = .directional
-      key.light?.intensity = 900
-      key.eulerAngles = SCNVector3(-0.5, -0.6, 0)
-      key.light?.castsShadow = true
-      key.light?.shadowRadius = 12
-      key.light?.shadowColor = UIColor.black.withAlphaComponent(0.12)
-      key.light?.shadowMapSize = CGSize(width: 2048, height: 2048)
-      scene.rootNode.addChildNode(key)
-      let rim = SCNNode()
-      rim.light = SCNLight()
-      rim.light?.type = .directional
-      rim.light?.intensity = 300
-      rim.eulerAngles = SCNVector3(-0.2, 2.4, 0)
-      scene.rootNode.addChildNode(rim)
-      let shadowImage = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128)).image { context in
-        let colors = [UIColor.black.withAlphaComponent(0.16).cgColor, UIColor.clear.cgColor] as CFArray
-        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-          context.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 64, y: 64), startRadius: 0,
-                                               endCenter: CGPoint(x: 64, y: 64), endRadius: 64, options: [])
-        }
-      }
+      positionCamera(angle: 0, height: currentHeight)
+      addLight(.ambient, intensity: 420)
+      addLight(.directional, intensity: 980, angles: SCNVector3(-0.58, -0.56, 0))
+      addLight(.directional, intensity: 380, angles: SCNVector3(-0.24, 0.82, 0))
+      addLight(.directional, intensity: 480, angles: SCNVector3(-0.35, 2.48, 0))
+      // Soft contact cue without a per-frame shadow map or relighting scan textures.
       let shadow = SCNPlane(width: 0.85, height: 0.55)
       shadow.firstMaterial?.lightingModel = .constant
-      shadow.firstMaterial?.diffuse.contents = shadowImage
+      shadow.firstMaterial?.diffuse.contents = Self.contactShadow
       shadow.firstMaterial?.writesToDepthBuffer = false
       let shadowNode = SCNNode(geometry: shadow)
       shadowNode.eulerAngles.x = -.pi / 2
@@ -228,44 +228,93 @@ struct BodySceneView: UIViewRepresentable {
       scene.rootNode.addChildNode(shadowNode)
     }
 
-    private func prepareExampleIfNeeded() {
-      guard !attemptedExampleLoad else { return }
-      attemptedExampleLoad = true
-      do {
-        let loaded = try HumanShowcaseAssets.load()
-        assets = loaded
-        kernel = try BodyShapeKernel(reference: loaded.body)
-      } catch {
-        failure = "The body model couldn’t be opened. Close and reopen this screen to try again."
-        let label = SCNText(string: "Model unavailable", extrusionDepth: 0)
-        label.font = .systemFont(ofSize: 0.08)
-        label.firstMaterial?.diffuse.contents = UIColor.secondaryLabel
-        let node = SCNNode(geometry: label)
-        node.position = SCNVector3(-0.36, 0.9, 0)
-        scene.rootNode.addChildNode(node)
+    private static let contactShadow: UIImage = {
+      let size = CGSize(width: 128, height: 128)
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      return UIGraphicsImageRenderer(size: size, format: format).image { context in
+        let colors = [
+          UIColor.black.withAlphaComponent(0.20).cgColor,
+          UIColor.black.withAlphaComponent(0.085).cgColor,
+          UIColor.black.withAlphaComponent(0).cgColor
+        ] as CFArray
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.44, 1]) {
+          let center = CGPoint(x: 64, y: 64)
+          context.cgContext.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                               endCenter: center, endRadius: 64, options: [])
+        }
       }
+    }()
+
+    private func addLight(_ type: SCNLight.LightType, intensity: CGFloat, angles: SCNVector3 = SCNVector3Zero) {
+      let light = SCNLight()
+      light.type = type
+      light.intensity = intensity
+      let node = SCNNode()
+      node.light = light
+      node.eulerAngles = angles
+      scene.rootNode.addChildNode(node)
     }
 
     func update(_ values: BodyMeasurements) {
-      prepareExampleIfNeeded()
-      guard let assets, let kernel else { return }
-      do {
-        scannedNode?.removeFromParentNode()
-        scannedNode = nil
-        loadedScan = nil
-        body.isHidden = false
-        shorts.isHidden = false
-        failure = nil
-        body.geometry = geometry(try kernel.shape(assets.body, to: values), color: UIColor(red: 0.66, green: 0.57, blue: 0.48, alpha: 1))
-        shorts.geometry = geometry(try kernel.shape(assets.shorts, to: values), color: UIColor(red: 0.22, green: 0.27, blue: 0.29, alpha: 1))
-        measurements = values
-        positionCamera(angle: angle, height: Float(values.height / 100))
-      } catch {
-        failure = "The body model couldn’t be updated. Check your measurements."
+      referenceTask?.cancel()
+      let reset = body.isHidden || body.geometry == nil || loadedScan != nil
+      scannedNode?.removeFromParentNode()
+      scannedNode = nil
+      loadedScan = nil
+      measurements = values
+      failure = nil
+      referenceTask = Task { [weak self] in
+        do {
+          let avatar = try await ReferenceAvatarGenerator.shared.generate(values)
+          try Task.checkCancellation()
+          guard let self else { return }
+          body.geometry = geometry(avatar)
+          body.position = SCNVector3Zero
+          body.isHidden = false
+          let bounds = avatar.mesh
+          let x = max(abs(bounds.minimum.x), abs(bounds.maximum.x))
+          let z = max(abs(bounds.minimum.z - 0.035), abs(bounds.maximum.z - 0.035))
+          frameBody(height: Float(values.height / 100), radius: simd_length(SIMD2(x, z)), reset: reset)
+          updateAccessibility()
+          // Publish a frame even when there is no gesture or animation driving the view.
+          renderView?.setNeedsDisplay()
+        } catch {
+          guard !Task.isCancelled, let self else { return }
+          failure = "The body model couldn’t be opened. Close and reopen this screen to try again."
+          body.isHidden = false
+          if body.geometry == nil {
+            let label = SCNText(string: "Model unavailable", extrusionDepth: 0)
+            label.font = .systemFont(ofSize: 0.075)
+            label.firstMaterial?.diffuse.contents = UIColor.secondaryLabel
+            body.geometry = label
+            body.position = SCNVector3(-0.34, 0.9, 0)
+            positionCamera(angle: 0, height: currentHeight)
+          }
+          renderView?.setNeedsDisplay()
+          updateAccessibility()
+        }
       }
     }
 
+    func updateAccessibility() {
+      guard let view = renderView else { return }
+      let value: String
+      if let failure {
+        value = failure
+      } else if loadedScan != nil {
+        value = "Textured body scan. Drag to rotate. Pinch to zoom."
+      } else if body.geometry != nil, let measurements {
+        value = "Height \(measurements.height.formatted()) centimeters, chest \(measurements.chest.formatted()), waist \(measurements.waist.formatted()), hips \(measurements.hips.formatted())"
+      } else {
+        value = "Opening the body model"
+      }
+      if view.accessibilityValue != value { view.accessibilityValue = value }
+    }
+
     func updateScan(_ source: ScannedBodySource) {
+      referenceTask?.cancel()
+      measurements = nil
       scannedNode?.removeFromParentNode()
       // Apply canonical yaw AFTER the saved scene's normalization transform.
       // Rotating the normalized root itself would rotate before its translation.
@@ -275,11 +324,17 @@ struct BodySceneView: UIViewRepresentable {
       scannedNode = owner
       scene.rootNode.addChildNode(owner)
       loadedScan = source
-      body.isHidden = true; shorts.isHidden = true; failure = nil
-      positionCamera(angle: 0,height: Float(source.referenceHeightCM/100))
+      body.isHidden = true
+      failure = nil
+      let calibration = source.scene.calibration
+      let halfWidth = calibration.size.x * calibration.scale * 0.5
+      let halfDepth = calibration.size.z * calibration.scale * 0.5 + 0.035
+      frameBody(height: Float(source.referenceHeightCM / 100), radius: simd_length(SIMD2(halfWidth, halfDepth)), reset: true)
     }
 
     func detach() {
+      referenceTask?.cancel()
+      referenceTask = nil
       settlementGeneration = UUID()
       cameraTransitionGeneration = UUID()
       garmentNode?.removeAction(forKey: "tryon.settle")
@@ -344,16 +399,60 @@ struct BodySceneView: UIViewRepresentable {
       }
     }
 
+    private func target(height: Float) -> SIMD3<Float> { SIMD3(0, height * 0.51, 0.035) }
+
+    private func framingDistance(height: Float) -> Float {
+      let tanHalfVertical = tan(Self.fieldOfView * .pi / 360)
+      let tanHalfHorizontal = tanHalfVertical * viewportAspect
+      // The horizontal field of view narrows in tall windows. A circular XZ
+      // bound preserves full-body framing through an entire turn.
+      let horizontalFit = 1.06 * orbitRadius * hypot(1, 1 / tanHalfHorizontal)
+      return max(max(2.8, height * 1.9), horizontalFit)
+    }
+
+    func resize(_ size: CGSize) {
+      guard size.width > 0, size.height > 0 else { return }
+      let previousDistance = framingDistance(height: currentHeight)
+      let newAspect = Float(size.width / size.height)
+      guard newAspect != viewportAspect else { return }
+      viewportAspect = newAspect
+      let newDistance = framingDistance(height: currentHeight)
+      guard previousDistance != newDistance, loadedScan != nil || body.geometry != nil else { return }
+      interruptCameraTransition()
+      let pivot = target(height: currentHeight)
+      let offset = camera.simdPosition - pivot
+      camera.simdPosition = pivot + offset * (newDistance / previousDistance)
+      renderView?.setNeedsDisplay()
+    }
+
+    private func frameBody(height: Float, radius: Float, reset: Bool) {
+      interruptCameraTransition()
+      let oldTarget = target(height: currentHeight)
+      let distance = framingDistance(height: currentHeight)
+      let offset = (renderView?.pointOfView ?? camera).simdPosition - oldTarget
+      currentHeight = height
+      orbitRadius = radius
+      let pivot = target(height: height)
+      renderView?.defaultCameraController.target = SCNVector3(pivot)
+      if reset {
+        positionCamera(angle: 0, height: height)
+      } else {
+        camera.simdPosition = pivot + offset * (framingDistance(height: height) / distance)
+        camera.look(at: SCNVector3(pivot))
+      }
+      renderView?.pointOfView = camera
+    }
 
     func positionCamera(angle: Float, height: Float) {
       self.angle = angle
-      let distance = max(2.8, height * 1.9)
-      camera.position = SCNVector3(sin(angle) * distance, height * 0.54, cos(angle) * distance + 0.035)
-      camera.look(at: SCNVector3(0, height * 0.51, 0.035))
+      let distance = framingDistance(height: height)
+      let pivot = target(height: height)
+      camera.simdPosition = SIMD3(sin(angle) * distance, height * 0.54, cos(angle) * distance + pivot.z)
+      camera.look(at: SCNVector3(pivot))
     }
 
     func inspect(_ view: SCNView, angle: Float, height: Float) {
-      let target = SIMD3<Float>(0, height * 0.51, 0.035)
+      let target = self.target(height: height)
       let current = cameraPosition(in: view)
       let offset = current - target
       let distance = max(0.2, simd_length(offset))
@@ -363,17 +462,18 @@ struct BodySceneView: UIViewRepresentable {
     }
 
     func resetCamera(_ view: SCNView, height: Float) {
-      let distance = max(2.8, height * 1.9)
+      let distance = framingDistance(height: height)
       moveCamera(view, angle: 0, height: height, distance: distance, y: height * 0.54)
     }
 
     func zoom(_ view: SCNView, factor: Float) {
       interruptCameraTransition()
-      let target = SIMD3<Float>(0, currentHeight * 0.51, 0.035)
+      let target = self.target(height: currentHeight)
       let offset = (view.pointOfView?.simdWorldPosition ?? camera.simdWorldPosition) - target
       let oldDistance = simd_length(offset)
       guard factor.isFinite, factor > 0, oldDistance.isFinite, oldDistance > 0.01 else { return }
-      let distance = min(currentHeight * 3.5, max(currentHeight * 0.65, oldDistance * factor))
+      let distance = min(max(currentHeight * 3.5, framingDistance(height: currentHeight)),
+                         max(currentHeight * 0.65, oldDistance * factor))
       let scaled = offset * (distance / oldDistance)
       moveCamera(view, angle: atan2(scaled.x, scaled.z), height: currentHeight,
                  distance: simd_length(SIMD2(scaled.x, scaled.z)), y: target.y + scaled.y)
@@ -381,7 +481,7 @@ struct BodySceneView: UIViewRepresentable {
 
     private func moveCamera(_ view: SCNView, angle: Float, height: Float, distance: Float, y: Float) {
       self.angle = angle
-      let target = SCNVector3(0, height * 0.51, 0.035)
+      let target = SCNVector3(target(height: height))
       let position = SCNVector3(sin(angle) * distance, y, cos(angle) * distance + target.z)
       guard !reduceMotion else {
         camera.removeAllAnimations()
@@ -437,17 +537,41 @@ struct BodySceneView: UIViewRepresentable {
       return isCameraTransitioning ? node.presentation.simdWorldPosition : node.simdWorldPosition
     }
 
-    private func geometry(_ mesh: RendererMesh, color: UIColor) -> SCNGeometry {
-      let vertices = mesh.vertices.map { SCNVector3($0.position.x, $0.position.y, $0.position.z) }
-      let normals = mesh.vertices.map { SCNVector3($0.normal.x, $0.normal.y, $0.normal.z) }
-      let element = SCNGeometryElement(indices: mesh.indices, primitiveType: .triangles)
-      let geometry = SCNGeometry(sources: [.init(vertices: vertices), .init(normals: normals)], elements: [element])
-      let material = SCNMaterial()
-      material.lightingModel = .physicallyBased
-      material.diffuse.contents = color
-      material.roughness.contents = 0.72
-      material.metalness.contents = 0
-      geometry.materials = [material]
+    private func geometry(_ avatar: ReferenceAvatarGeometry) -> SCNGeometry {
+      let mesh = avatar.mesh
+      let vertexData = mesh.vertices.withUnsafeBytes { Data($0) }
+      func source(_ semantic: SCNGeometrySource.Semantic, offset: Int) -> SCNGeometrySource {
+        SCNGeometrySource(data: vertexData, semantic: semantic, vectorCount: mesh.vertices.count,
+          usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: MemoryLayout<Float>.stride,
+          dataOffset: offset, dataStride: MemoryLayout<RendererVertex>.stride)
+      }
+      if referenceElements == nil {
+        referenceElements = mesh.indices.withUnsafeBytes { bytes in
+          let stride = MemoryLayout<UInt16>.stride
+          func element(start: Int, count: Int) -> SCNGeometryElement {
+            let data = Data(bytes: bytes.baseAddress! + start * stride, count: count * stride)
+            return SCNGeometryElement(data: data, primitiveType: .triangles, primitiveCount: count / 3, bytesPerIndex: stride)
+          }
+          return [
+            element(start: 0, count: avatar.skinIndexCount),
+            element(start: avatar.skinIndexCount, count: mesh.indices.count - avatar.skinIndexCount)
+          ]
+        }
+      }
+      let geometry = SCNGeometry(sources: [
+        source(.vertex, offset: MemoryLayout<RendererVertex>.offset(of: \.position)!),
+        source(.normal, offset: MemoryLayout<RendererVertex>.offset(of: \.normal)!)
+      ], elements: referenceElements)
+      let skin = SCNMaterial()
+      skin.lightingModel = .physicallyBased
+      skin.diffuse.contents = UIColor(red: 0.69, green: 0.665, blue: 0.63, alpha: 1)
+      skin.roughness.contents = 0.72
+      skin.fillMode = wireframe ? .lines : .fill
+      let shorts = SCNMaterial()
+      shorts.lightingModel = .physicallyBased
+      shorts.diffuse.contents = UIColor(red: 0.20, green: 0.23, blue: 0.27, alpha: 1)
+      shorts.roughness.contents = 0.92
+      geometry.materials = [skin, shorts]
       return geometry
     }
   }
