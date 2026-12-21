@@ -58,6 +58,8 @@ The offscreen timings include readback and do not measure device FPS. A second c
 
 ## Verification and handoff
 
+The [native Files re-verification](ONYOU_PREPARED_GARMENT_MVP.md#native-files-re-verification) passed against this build on a fresh simulator and records the remaining picker automation and device limits.
+
 - **Debug:** Simulator app built with Xcode 26.5 using only command-line Swift solver limits (no project settings change).
 - **Native unit/evidence:** 39 of 41 passed in the scoped run; the corrected narrow-viewport test passed separately after rendering a frame before projecting. This yields 40 passing cases, including 17 garment tests and scan persistence, corrupted-asset recovery, scale and texture checks. The existing `testPerOwnerRevealReduceMotionCameraFramingAndAccessibilityRelease` failed at the immediate `SCNView` deallocation assertion on both the original PR #36 app and the candidate. It was not changed.
 - **Native UI:** Initial avatar render, orbit and pinch passed. Measurement edit/cancel/save/history and saved-scan try-on/reopen passed. The existing end-to-end Files automation was blocked selecting the package in a clean simulator app container; the picker stayed open. The updated normal app reopened the exact prepared tee and rendered both texture sides; its saved package and the two older imported packages remained byte-identical. The garment loader, placement conventions and package format were not changed.

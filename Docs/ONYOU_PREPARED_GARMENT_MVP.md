@@ -143,3 +143,30 @@ Build the `FitCheck` scheme for testing with XcodeGen and Debug. If required by 
 
 1. Copy the shipped `OnYou-Sewn-Tee.onyougarment` and `preview-receipt.json` into `Debug-iphonesimulator/On You.app/PlugIns/FitCheckTests.xctest/` in the test products. Copy the distinct `OnYou-MVP.onyougarment` from `verify_export.py` into the same bundle. Run `xcodebuild test-without-building -xctestrun <run-file> -destination 'platform=iOS Simulator,id=<simulator-id>' -parallel-testing-enabled NO` with `-only-testing:FitCheckTests/PreparedGarmentTests` and `-only-testing:FitCheckTests/PublishedGarmentTests`. The sewn and prior OBJ cases each check production import, failed replacement, exact reopen and SceneKit front/back/visibility.
 2. On an isolated simulator with no existing publication of that ID, stage the sewn package and two same-publication invalid copies in Files: `OnYou-Sewn-invalid.onyougarment` with `schemaVersion` set to `99`, and `OnYou-Sewn-bad-texture.onyougarment` with `visualMaterial.texture.data` set to `""`. Set `ONYOU_SEWN_FILES_SHA256` in the UI test runner environment to the shipped `packageSha256`. Run `FitCheckUITests/PreparedGarmentUITests/testFilesImportsSewnTeeAndKeepsExactAsset` and `testBundledPreparedGarmentControlsAndIdentity` with the same runner. The earlier `testFilesImportsPreparedGarmentAndRefusesUnknownVersion` instead uses the prior round-trip package, `OnYou-invalid.onyougarment`, `OnYou-bad-texture.onyougarment` and the prior receipt's `ONYOU_PREPARED_FILES_ID` and `ONYOU_PREPARED_FILES_SHA256`.
+
+### Native Files re-verification
+
+Verified the Debug app at `0193f35` on a fresh iPhone 17 simulator (iOS 26.5, x86-64; Xcode 26.5 build 17F42) with the standard app bundle ID. The shipped [digitally sewn CC0 tee](../Tools/PreparedGarment/fixtures/sewn-tee/OnYou-Sewn-Tee.onyougarment) went through **Closet → Published garments → Import published garment → Files**. No Debug garment shortcut or preloaded store was used. After relaunch, the saved package matched the shipped file byte-for-byte and its SHA-256 matched the [export receipt](../Tools/PreparedGarment/fixtures/sewn-tee/preview-receipt.json). Native captures show the orange front badge and green back mark. Front/back controls, drag rotation, pinch zoom, reset, and hide/show worked on Fit Model A. The known shoulder and hip intersections are visible in the reference preview; this is not a physical fit check.
+
+| Input selected through Files | Observed result |
+| --- | --- |
+| Exact second copy under a different filename | No error or duplicate row; original filename retained |
+| Valid package with the same publication ID but a different product name | Rejected as conflicting bytes |
+| Package truncated to 65,536 bytes | Rejected as malformed |
+| Empty texture payload | Rejected as missing, damaged, or unsupported texture |
+| Geometry, canonical surface, or PNG digest set to 64 zeros, one per copy | Each rejected by the integrity check |
+| Package version `99` | Rejected as unsupported |
+
+After each rejection, the sewn tee and a separately imported v1 garment remained listed. After relaunch, the store contained exactly those two rows and both files still matched their original inputs byte-for-byte.
+
+| Native check | Result |
+| --- | --- |
+| Checked-in `PreparedGarmentUITests/testFilesImportsSewnTeeAndKeepsExactAsset` with the three documented Files inputs | 1 passed |
+| Expanded Files matrix with a temporary XCTest driver | 1 failed with the target present but offscreen; 1 passed with a cell tap that scrolled it into view |
+| Independent `PreparedGarmentTests` and `PublishedGarmentTests` | 17 passed, including the sewn and OBJ receipt fixtures, admission, persistence, and native SceneKit preview |
+| `OnYouTests`, `AvatarScanTests`, and the narrow-viewport `TryOnSceneTests` case | 14 passed |
+| `OnYouUITests/testReferenceAvatarRendersAndSupportsOrbitAndZoom` | 1 passed |
+
+No tests were skipped in those runs. The earlier re-signed test app stalled in Files after a cell tap; the standard bundle on the fresh simulator did not reproduce that stall. The exact trigger in the earlier simulator is unconfirmed. The expanded run confirmed an offscreen automation failure, not a production import failure. No picker automation, production garment code, package validation, or scanner code changed.
+
+**Build and device limits.** The unrestricted Debug test build hit a Swift type-check timeout at `Tests/BodyScanUXTests.swift:147`. The scoped runs used the documented command-line solver limits and test-file exclusion; no production source was excluded. Optimized Release was not rerun; the previously recorded `BodyScanFlowView.swift:79` compiler blocker remains open. On a supported physical iPhone, manually verify local and iCloud Files import, both textures and gestures, and persistence after relaunch. Actual LiDAR capture, independent scale and standing registration for personal placement, and physical fit remain unverified. The improved Body tab and saved scan pipeline were exercised independently; the published garment still uses its authored reference and does not become a registered personal preview.
