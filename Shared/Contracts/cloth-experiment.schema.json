@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.onyou.studio/cloth-experiment.schema.json",
+  "title": "On You offline cloth experiment, v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "schemaVersion", "id", "kind", "status", "termination", "snapshotId", "snapshotSource", "solver", "profileSha256", "settings", "startedAt", "finishedAt", "durationMs", "diagnostics", "geometry", "geometrySha256", "recordSha256"],
+  "properties": {
+    "format": {"const": "onyou-cloth-experiment"},
+    "schemaVersion": {"const": 1},
+    "id": {"type": "string", "format": "uuid"},
+    "kind": {"enum": ["deformable-coupon", "stitched-panels", "shirt-preflight"]},
+    "status": {"enum": ["completed", "failed", "unsupported"]},
+    "termination": {"type": "string", "minLength": 1, "maxLength": 2048},
+    "snapshotId": {"type": "string", "format": "uuid"},
+    "snapshotSource": {"$ref": "simulation-input.schema.json#/properties/source"},
+    "solver": {"const": {"name": "mujoco", "version": "3.3.7"}},
+    "profileSha256": {"$ref": "#/definitions/hash"},
+    "settings": {
+      "type": "object", "additionalProperties": false,
+      "required": ["timeStepS", "steps", "couponDivisions", "seamId"],
+      "properties": {
+        "timeStepS": {"enum": [0.0001, 0.00005]},
+        "steps": {"enum": [3000, 6000]},
+        "couponDivisions": {"enum": [8, 12, null]},
+        "seamId": {"enum": ["side-right", null]}
+      }
+    },
+    "startedAt": {"type": "string", "format": "date-time"},
+    "finishedAt": {"type": "string", "format": "date-time"},
+    "durationMs": {"type": "number", "minimum": 0},
+    "diagnostics": {
+      "anyOf": [{"type": "null"}, {
+        "type": "object", "additionalProperties": false,
+        "required": ["maxDisplacementM", "minEdgeRatio", "maxEdgeRatio", "minTriangleAreaRatio", "maxPinErrorM", "finalPlanePenetrationM", "peakPlanePenetrationM", "contactSteps", "maxSeamGapM", "peakSeamGapM", "peakSpeedMPerS"],
+        "properties": {
+          "maxDisplacementM": {"type": "number", "minimum": 0},
+          "minEdgeRatio": {"type": "number", "exclusiveMinimum": 0},
+          "maxEdgeRatio": {"type": "number", "exclusiveMinimum": 0},
+          "minTriangleAreaRatio": {"type": "number", "exclusiveMinimum": 0},
+          "maxPinErrorM": {"type": "number", "minimum": 0},
+          "finalPlanePenetrationM": {"type": "number", "minimum": 0},
+          "peakPlanePenetrationM": {"type": "number", "minimum": 0},
+          "contactSteps": {"type": "integer", "minimum": 1, "maximum": 6000},
+          "maxSeamGapM": {"type": ["number", "null"], "minimum": 0},
+          "peakSeamGapM": {"type": ["number", "null"], "minimum": 0},
+          "peakSpeedMPerS": {"type": "number", "exclusiveMinimum": 0}
+        }
+      }]
+    },
+    "geometry": {
+      "anyOf": [{"type": "null"}, {
+        "type": "array", "minItems": 1, "maxItems": 2,
+        "items": {
+          "type": "object", "additionalProperties": false, "required": ["pieceId", "vertices", "triangles"],
+          "properties": {
+            "pieceId": {"enum": ["coupon", "front", "back"]},
+            "vertices": {"type": "array", "minItems": 3, "maxItems": 2000, "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": -4, "maximum": 4}}},
+            "triangles": {"type": "array", "minItems": 1, "maxItems": 4000, "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "integer", "minimum": 0, "maximum": 1999}}}
+          }
+        }
+      }]
+    },
+    "geometrySha256": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/hash"}]},
+    "recordSha256": {"$ref": "#/definitions/hash"}
+  },
+  "if": {"properties": {"status": {"const": "completed"}}},
+  "then": {"properties": {"kind": {"not": {"const": "shirt-preflight"}}, "termination": {"const": "fixed-horizon"}, "geometry": {"type": "array"}, "diagnostics": {"type": "object"}, "geometrySha256": {"type": "string"}}},
+  "else": {"properties": {"geometry": {"type": "null"}, "diagnostics": {"type": "null"}, "geometrySha256": {"type": "null"}}},
+  "definitions": {"hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+}

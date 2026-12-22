@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://onyou.local/contracts/discovery-publication-v1",
+  "title": "Local approved consumer discovery publication",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "schemaVersion", "id", "revision", "status", "updatedAt", "listing", "asset"],
+  "properties": {
+    "format": { "const": "onyou-discovery-publication" },
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "format": "uuid" },
+    "revision": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+    "status": { "enum": ["approved", "withdrawn"] },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "listing": {
+      "type": "object", "additionalProperties": false,
+      "required": ["brandID", "brandName", "brandDescription", "productID", "productName", "description", "productURL", "sizeID", "sizeLabel"],
+      "properties": {
+        "brandID": { "type": "string", "format": "uuid" },
+        "brandName": { "$ref": "#/definitions/name" },
+        "brandDescription": { "$ref": "#/definitions/description" },
+        "productID": { "type": "string", "format": "uuid" },
+        "productName": { "$ref": "#/definitions/name" },
+        "description": { "$ref": "#/definitions/description" },
+        "productURL": { "anyOf": [{ "type": "null" }, { "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048 }] },
+        "sizeID": { "type": "string", "format": "uuid" },
+        "sizeLabel": { "$ref": "#/definitions/name" }
+      }
+    },
+    "asset": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["fileName", "byteLength", "sha256", "data"],
+          "properties": {
+            "fileName": { "type": "string", "minLength": 15, "maxLength": 100, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*\\.onyougarment$" },
+            "byteLength": { "type": "integer", "minimum": 1, "maximum": 8388608 },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "data": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "status": { "const": "approved" } } }, "then": { "properties": { "asset": { "type": "object" } } }, "else": { "properties": { "asset": { "type": "null" } } } }
+  ],
+  "definitions": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
+    "description": { "type": "string", "maxLength": 2000, "pattern": "^[^\\u0000-\\u001f\\u007f]*$" }
+  }
+}

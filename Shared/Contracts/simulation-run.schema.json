@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.onyou.studio/simulation-run.schema.json",
+  "title": "Experimental contact component run",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "inputId", "inputHash", "sourceIdentity", "sourceHashes", "solver", "solverVersion", "settings", "status", "startedAt", "finishedAt", "durationMs", "exitCode", "log", "outputHash"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "$ref": "#/definitions/id" },
+    "inputId": { "$ref": "#/definitions/id" },
+    "inputHash": { "$ref": "#/definitions/hash" },
+    "sourceIdentity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["garmentId", "revisionId", "specificationId", "specificationRevisionId", "patternId", "patternRevisionId", "sizeId", "modelId", "modelRevisionId", "materialId", "materialRevision", "meshGeneratorVersion"],
+      "properties": {
+        "garmentId": { "$ref": "#/definitions/id" }, "revisionId": { "$ref": "#/definitions/id" },
+        "specificationId": { "$ref": "#/definitions/id" }, "specificationRevisionId": { "$ref": "#/definitions/id" },
+        "patternId": { "$ref": "#/definitions/id" }, "patternRevisionId": { "$ref": "#/definitions/id" },
+        "sizeId": { "$ref": "#/definitions/id" }, "modelId": { "$ref": "#/definitions/id" },
+        "modelRevisionId": { "$ref": "#/definitions/id" }, "materialId": { "$ref": "#/definitions/id" },
+        "materialRevision": { "type": "integer", "minimum": 1 },
+        "meshGeneratorVersion": { "const": "studio-panel-mesh-v1" }
+      }
+    },
+    "sourceHashes": { "$ref": "simulation-input.schema.json#/properties/source/properties/hashes" },
+    "solver": { "const": "ipc-toolkit-1.3.1" },
+    "solverVersion": { "const": "1.3.1" },
+    "settings": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["experiment", "panelPieceId", "initialClearanceM", "targetClearanceM", "minimumSeparationM", "initialTranslation", "targetTranslation", "dynamicVertexCount", "referenceVertexCount", "collisionFilter", "broadPhase", "narrowPhase", "tolerance", "maxIterations", "threadCount", "conservativeRescaling", "collisionFreeStep", "resultConfiguration"],
+      "properties": {
+        "experiment": { "const": "single-panel-linear-sweep-ccd-v1" },
+        "panelPieceId": { "const": "front" },
+        "initialClearanceM": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.1 },
+        "targetClearanceM": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.1 },
+        "minimumSeparationM": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.01 },
+        "initialTranslation": { "$ref": "#/definitions/vec3" },
+        "targetTranslation": { "$ref": "#/definitions/vec3" },
+        "dynamicVertexCount": { "type": "integer", "minimum": 3, "maximum": 50000 },
+        "referenceVertexCount": { "type": "integer", "minimum": 3, "maximum": 200000 },
+        "collisionFilter": { "const": "panel-reference-only-native-candidates" },
+        "broadPhase": { "const": "HASH_GRID" },
+        "narrowPhase": { "const": "TIGHT_INCLUSION" },
+        "tolerance": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.001 },
+        "maxIterations": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "threadCount": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "conservativeRescaling": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "collisionFreeStep": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "resultConfiguration": { "const": "conservative-collision-free-prefix" }
+      }
+    },
+    "status": { "enum": ["completed", "failed", "unsupported", "canceled"] },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "durationMs": { "type": "number", "minimum": 0 },
+    "exitCode": { "type": ["integer", "null"] },
+    "log": { "type": "string", "maxLength": 200000 },
+    "outputHash": { "anyOf": [{ "$ref": "#/definitions/hash" }, { "type": "null" }] }
+  },
+  "definitions": {
+    "id": { "type": "string", "format": "uuid" },
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "vec3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "minimum": -10, "maximum": 10 } }
+  }
+}

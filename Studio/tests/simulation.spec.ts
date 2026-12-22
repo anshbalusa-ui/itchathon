@@ -1,0 +1,151 @@
+import { expect, test } from '@playwright/test';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { canonicalJSON } from '../src/domain/canonical-json';
+import type { ClothResult } from '../src/simulation/cloth';
+import type { SimulationInput, SimulationResult, SimulationRun } from '../src/simulation';
+
+const execute = promisify(execFile);
+const python = process.env.ONYOU_RESEARCH_PYTHON;
+
+test('real exported panels → offline IPC → source-bound rendered result → stale rejection', async ({ page }, info) => {
+  test.skip(!python, 'Set ONYOU_RESEARCH_PYTHON to an environment with the pinned research requirements.');
+  test.setTimeout(120_000);
+  await page.goto('/');
+  await page.getByLabel('Project name', { exact: true }).fill('Offline contact research');
+  await page.getByLabel('Garment name', { exact: true }).fill('Authored research tee');
+  await page.getByRole('combobox', { name: 'Template', exact: true }).selectOption('parametric');
+  await page.getByRole('button', { name: 'Create project', exact: true }).click();
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Offline experiments', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Simulation panel resolution', exact: true }).selectOption('0.06');
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export simulation input', exact: true }).click();
+  const inputFile = info.outputPath('actual-browser-simulation-input.json');
+  await (await pending).saveAs(inputFile);
+  const input = JSON.parse(await readFile(inputFile, 'utf8')) as SimulationInput;
+  expect(input.panels.map(panel => panel.pieceId)).toEqual(['front', 'back', 'sleeve-left', 'sleeve-right', 'neckband']);
+  expect(input.seams).toHaveLength(15);
+  const resultFile = info.outputPath('actual-contact-result.json');
+  const runFile = info.outputPath('actual-contact-result.run.json');
+  await execute(python!, [fileURLToPath(new URL('../../Tools/GarmentSimulationFeasibility/run.py', import.meta.url)), '--input', inputFile, '--output', resultFile], { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+  const run = JSON.parse(await readFile(runFile, 'utf8')) as SimulationRun;
+  const result = JSON.parse(await readFile(resultFile, 'utf8')) as SimulationResult;
+  expect(run.status).toBe('completed'); expect(result.geometry).not.toBeNull();
+  expect(result.inputId).toBe(input.id); expect(result.inputHash).toBe(input.source.hashes.input);
+  expect(result.geometry![0].triangles).toEqual(input.panels[0].triangles);
+  const before = await page.locator('canvas').screenshot();
+  const canvas = await page.locator('canvas').elementHandle();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import offline experiment files', exact: true }).click();
+  await (await chooser).setFiles([inputFile, runFile, resultFile]);
+  await expect(page.getByRole('heading', { name: 'Experimental contact component', exact: true })).toBeVisible();
+  await expect(page.locator('canvas')).toHaveAttribute('data-preview-kind', 'contact-component');
+  expect(await canvas!.evaluate(node => node === document.querySelector('canvas'))).toBe(true);
+  const after = await page.locator('canvas').screenshot();
+  expect(after.equals(before)).toBe(false);
+  await info.attach('actual-contact-render', { body: after, contentType: 'image/png' });
+  for (const path of [inputFile, runFile, resultFile]) await info.attach(path.split('/').at(-1)!, { path, contentType: 'application/json' });
+  await page.getByRole('button', { name: 'Show illustrative garment', exact: true }).click();
+  await expect(page.locator('canvas')).toHaveAttribute('data-preview-kind', 'illustrative');
+  await page.getByRole('button', { name: 'Inspect contact component', exact: true }).click();
+  await expect(page.locator('canvas')).toHaveAttribute('data-preview-kind', 'contact-component');
+  const failedRun = info.outputPath('failed.run.json');
+  await writeFile(failedRun, JSON.stringify({ ...run, status: 'failed', exitCode: 2, outputHash: null }));
+  const invalid = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import offline experiment files', exact: true }).click();
+  await (await invalid).setFiles([inputFile, failedRun, resultFile]);
+  await expect(page.getByRole('alert')).toContainText('Cannot admit a failed');
+  await expect(page.locator('canvas')).toHaveAttribute('data-preview-kind', 'contact-component');
+  await page.getByRole('tab', { name: 'Measurements', exact: true }).click();
+  await page.getByRole('spinbutton', { name: 'Chest width (cm)', exact: true }).fill('58');
+  await expect(page.locator('canvas')).toHaveAttribute('data-preview-kind', 'illustrative');
+  await expect(page.getByText(/The imported experiment does not match the current draft/)).toBeVisible();
+});
+
+test('computed coupon and sewn side render; invalid and stale geometry cannot replace them', async ({ page }, info) => {
+  test.skip(!python, 'Set ONYOU_RESEARCH_PYTHON to an environment with requirements-cloth.txt.');
+  test.setTimeout(120_000);
+  await page.goto('/');
+  await page.getByLabel('Project name', { exact: true }).fill('Deformable bench review');
+  await page.getByRole('button', { name: 'Create project', exact: true }).click();
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Offline experiments' }).click();
+  await page.getByRole('combobox', { name: 'Simulation panel resolution' }).selectOption('0.06');
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export simulation input', exact: true }).click();
+  const path = info.outputPath('bench-input.json');
+  await (await pending).saveAs(path);
+  const input = JSON.parse(await readFile(path, 'utf8')) as SimulationInput;
+  const runner = fileURLToPath(new URL('../../Tools/GarmentSimulationFeasibility/cloth.py', import.meta.url));
+  const canvas = page.locator('canvas');
+  await page.getByRole('button', { name: 'Front', exact: true }).click();
+  const original = await canvas.screenshot();
+  await page.getByRole('button', { name: 'Side', exact: true }).click();
+  const originalCanvas = await canvas.elementHandle();
+  async function inspect(output: string) {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Import offline experiment files', exact: true }).click();
+    await (await chooser).setFiles([path, output]);
+  }
+  async function solve(kind: ClothResult['kind']) {
+    const output = info.outputPath(`${kind}.json`);
+    await execute(python!, [runner, '--input', path, '--output', output, '--kind', kind], { timeout: 45_000 });
+    const result = JSON.parse(await readFile(output, 'utf8')) as ClothResult;
+    await inspect(output);
+    await expect(canvas).toHaveAttribute('data-preview-kind', kind);
+    await expect(page.getByRole('button', { name: 'Side', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Front', exact: true }).click();
+    const imagePath = info.outputPath(`${kind}-webgl.png`);
+    const screenshot = await canvas.screenshot({ path: imagePath });
+    await info.attach(`${kind}-webgl`, { path: imagePath, contentType: 'image/png' });
+    await page.getByRole('button', { name: 'Side', exact: true }).click();
+    return { output, result, screenshot };
+  }
+
+  const coupon = await solve('deformable-coupon');
+  expect(coupon.result.geometry[0].vertices).toHaveLength(81);
+  expect(coupon.result.diagnostics.maxDisplacementM).toBeGreaterThan(0.1);
+  expect(coupon.result.diagnostics.maxEdgeRatio).toBeGreaterThan(1.01);
+  expect(coupon.result.diagnostics.contactSteps).toBeGreaterThan(0);
+  expect(coupon.screenshot.equals(original)).toBe(false);
+  const sewn = await solve('stitched-panels');
+  expect(sewn.result.geometry.map(panel => panel.triangles)).toEqual(input.panels.slice(0, 2).map(panel => panel.triangles));
+  expect(sewn.result.diagnostics.peakSeamGapM).toBeLessThan(0.001);
+  expect(sewn.result.diagnostics.peakPlanePenetrationM).toBeLessThan(0.0015);
+  await expect(page.getByRole('button', { name: 'Side', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await originalCanvas!.evaluate(node => node === document.querySelector('canvas'))).toBe(true);
+  expect(sewn.screenshot.equals(coupon.screenshot)).toBe(false);
+
+  const changed = structuredClone(sewn.result);
+  const face = changed.geometry[1].triangles[0];
+  [face[0], face[1]] = [face[1], face[0]];
+  changed.geometrySha256 = createHash('sha256').update(canonicalJSON(changed.geometry)).digest('hex');
+  changed.recordSha256 = createHash('sha256').update(canonicalJSON({ ...changed, recordSha256: null })).digest('hex');
+  const invalid = info.outputPath('resealed-changed-topology.json');
+  await writeFile(invalid, JSON.stringify(changed));
+  await inspect(invalid);
+  await expect(page.getByRole('alert')).toContainText('changed the supported source topology');
+  await expect(canvas).toHaveAttribute('data-result-id', sewn.result.id);
+
+  const unsupported = info.outputPath('unsupported-shirt.json');
+  await expect(execute(python!, [runner, '--input', path, '--output', unsupported, '--kind', 'shirt-preflight'], { timeout: 10_000 }))
+    .rejects.toMatchObject({ code: 2 });
+  expect(JSON.parse(await readFile(unsupported, 'utf8'))).toMatchObject({ status: 'unsupported', geometry: null });
+  await inspect(unsupported);
+  await expect(page.getByRole('alert')).toContainText('Assembly preflight only');
+  await expect(canvas).toHaveAttribute('data-result-id', sewn.result.id);
+
+  await page.getByRole('tab', { name: 'Measurements', exact: true }).click();
+  await page.getByRole('spinbutton', { name: 'Chest width (cm)', exact: true }).fill('58');
+  await expect(canvas).toHaveAttribute('data-preview-kind', 'illustrative');
+  await page.getByRole('button', { name: 'Save project' }).click();
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Offline experiments' }).click();
+  await inspect(sewn.output);
+  await expect(page.getByRole('alert')).toContainText('stale or belongs to another saved garment');
+  await expect(canvas).toHaveAttribute('data-preview-kind', 'illustrative');
+});

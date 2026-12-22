@@ -50,7 +50,7 @@ struct PublishedGarment: Identifiable, Sendable {
 }
 
 enum PublishedGarmentFailure: Error, LocalizedError {
-    case malformed, limit, integrity, incompatible, conflict, unsupportedVersion, texture
+    case malformed, limit, integrity, incompatible, conflict, stale, identityChanged, unsupportedVersion, texture
     var errorDescription: String? {
         switch self {
         case .malformed: "This garment package is malformed or uses unsupported fields."
@@ -58,6 +58,8 @@ enum PublishedGarmentFailure: Error, LocalizedError {
         case .integrity: "This garment package failed its integrity checks."
         case .incompatible: "This garment package uses an unsupported reference model or coordinate system."
         case .conflict: "This publication already exists with different package bytes."
+        case .stale: "This discovery publication is older than the saved listing."
+        case .identityChanged: "This discovery revision changed its brand, product or size identity."
         case .unsupportedVersion: "This garment package version is not supported. Export a version this app can open."
         case .texture: "The garment texture is missing, damaged or unsupported. Export a single RGB or RGBA PNG, up to 2048 × 2048."
         }
@@ -432,23 +434,71 @@ enum PublishedGarmentPackage {
 @Observable
 final class BrandGarmentStore {
     private(set) var garments: [PublishedGarment] = []
+    private(set) var discoveryListings: [DiscoveryListing] = []
+    private(set) var savedDiscoveryIDs: Set<UUID> = []
     private(set) var isImporting = false
     var error: String?
     private let root: URL
     private let indexURL: URL
+    private let discoveryIndexURL: URL
+    private let discoveryAssetsURL: URL
+    private var persistedDiscoveryEntries: [DiscoveryIndexEntry] = []
+    @ObservationIgnored private var discoveryIndexReadable = false
     private static let maximumPackages = 100
     private static let maximumPackageBytes = PublishedGarmentPackage.maximumBytes
     private static let maximumStoredBytes = 64 * 1_048_576
     private static let maximumIndexBytes = 64 * 1_024
     init(root: URL? = nil) {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OnYouBrandGarments", isDirectory: true)
-        self.root = base; self.indexURL = base.appendingPathComponent("index.plist")
+        self.root = base
+        self.indexURL = base.appendingPathComponent("index.plist")
+        self.discoveryIndexURL = base.appendingPathComponent("discovery-index.plist")
+        self.discoveryAssetsURL = base.appendingPathComponent("discovery-assets", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: base.path)
             var values = URLResourceValues(); values.isExcludedFromBackup = true; var mutable = base; try mutable.setResourceValues(values)
             try reopen()
         } catch { self.error = "Saved brand garments could not be opened safely." }
+        do { try loadDiscoveryIndex() }
+        catch { self.error = "Saved discovery listings could not be opened safely." }
+    }
+
+    func discoveryAssetID(for listingID: UUID) -> UUID? {
+        persistedDiscoveryEntries.first(where: { $0.listing.id == listingID })?.asset?.fileID
+    }
+
+    /// Load only the visible listing, never the collection's decoded meshes or textures.
+    func discoveryGarment(for listing: DiscoveryListing) async throws -> PublishedGarment? {
+        guard let asset = persistedDiscoveryEntries.first(where: { $0.listing == listing })?.asset else { return nil }
+        let url = discoveryAssetsURL.appendingPathComponent(asset.fileName)
+        let load = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let bytes = try Self.readVerifiedDiscoveryAsset(asset, at: url)
+            try Task.checkCancellation()
+            let garment = try PublishedGarmentPackage.decode(bytes, sourceName: asset.sourceName)
+            guard garment.publicationID == asset.publicationID,
+                  DiscoveryPublication.matches(garment, metadata: listing.listing) else { throw PublishedGarmentFailure.integrity }
+            return garment
+        }
+        return try await withTaskCancellationHandler {
+            let garment = try await load.value
+            try Task.checkCancellation()
+            return garment
+        } onCancel: { load.cancel() }
+    }
+
+    func setDiscoverySaved(_ id: UUID, saved: Bool) {
+        do {
+            guard discoveryIndexReadable,
+                  persistedDiscoveryEntries.contains(where: { $0.listing.id == id }) else { throw PublishedGarmentFailure.malformed }
+            var updated = savedDiscoveryIDs
+            if saved { updated.insert(id) } else { updated.remove(id) }
+            guard updated != savedDiscoveryIDs else { error = nil; return }
+            try saveDiscoveryIndex(persistedDiscoveryEntries, savedIDs: updated)
+            savedDiscoveryIDs = updated
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 
     func importPackage(at url: URL) async {
@@ -456,51 +506,105 @@ final class BrandGarmentStore {
         isImporting = true
         error = nil
         defer { isImporting = false }
-        var temporary: URL?
-        var staged: URL?
         do {
-            let garment = try await Task.detached(priority: .userInitiated) {
+            let payload = try await Task.detached(priority: .userInitiated) {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let fileExtension = url.pathExtension.lowercased()
+                let bytes = try Self.readBounded(at: url, maximumBytes: fileExtension == "onyougarment" ?
+                                                PublishedGarmentPackage.maximumBytes : DiscoveryPublication.maximumEnvelopeBytes)
+                if fileExtension == "onyoudiscovery" || (fileExtension != "onyougarment" && DiscoveryPublication.isEnvelope(bytes)) {
+                    return ImportPayload.discovery(try DiscoveryPublication.decode(bytes))
+                }
                 let sourceName = String(url.lastPathComponent.prefix(100))
-                return try PublishedGarmentPackage.decode(Self.readPackage(at: url), sourceName: sourceName)
+                return ImportPayload.garment(try PublishedGarmentPackage.decode(bytes, sourceName: sourceName))
             }.value
             try Task.checkCancellation()
-            let bytes = garment.packageBytes
-            if let existing = garments.first(where: { $0.publicationID == garment.publicationID }) {
-                guard existing.packageBytes == bytes else { throw PublishedGarmentFailure.conflict }
-                error = nil; return
+            switch payload {
+            case .garment(let garment): try importLegacyGarment(garment)
+            case .discovery(let publication): try importDiscovery(publication)
             }
-            var entries = try indexEntries()
-            guard !entries.contains(where: { $0.publicationID == garment.publicationID }) else { throw PublishedGarmentFailure.conflict }
-            let storedBytes = try indexedPackageBytes(entries)
-            guard entries.count < Self.maximumPackages, storedBytes <= Self.maximumStoredBytes - bytes.count else { throw PublishedGarmentFailure.limit }
-            let destination = root.appendingPathComponent(garment.localID.uuidString + ".onyougarment")
-            let staging = root.appendingPathComponent(UUID().uuidString + ".tmp")
-            temporary = staging
-            try bytes.write(to: staging, options: [.completeFileProtection])
-            try FileManager.default.moveItem(at: staging, to: destination)
-            temporary = nil
-            staged = destination
-            guard try Self.readPackage(at: destination) == bytes else { throw PublishedGarmentFailure.integrity }
-            entries.append(Entry(localID: garment.localID, publicationID: garment.publicationID, filename: destination.lastPathComponent, sourceName: garment.sourceName))
-            try saveIndex(entries)
-            garments.append(garment)
-            staged = nil
-            error = nil
-        } catch {
-            if let temporary { try? FileManager.default.removeItem(at: temporary) }
-            if let staged { try? FileManager.default.removeItem(at: staged) }
-            self.error = error.localizedDescription
-        }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private enum ImportPayload: Sendable {
+        case garment(PublishedGarment)
+        case discovery(ValidatedDiscoveryPublication)
     }
 
     private struct Entry: Codable { let localID: UUID; let publicationID: UUID; let filename: String; let sourceName: String }
+    private struct DiscoveryIndex: Codable {
+        let entries: [DiscoveryIndexEntry]
+        let savedIDs: Set<UUID>
+    }
+    private struct DiscoveryIndexEntry: Codable {
+        let listing: DiscoveryListing
+        let asset: DiscoveryAsset?
+        let envelopeByteLength: Int
+        let envelopeSHA256: String
+    }
+    private struct DiscoveryAsset: Codable, Sendable {
+        let publicationID: UUID
+        let fileID: UUID
+        let byteLength: Int
+        let sha256: String
+        let sourceName: String
+        var fileName: String { fileID.uuidString + ".onyougarment" }
+    }
+
+    private func importLegacyGarment(_ garment: PublishedGarment) throws {
+        let bytes = garment.packageBytes
+        if let existing = garments.first(where: { $0.publicationID == garment.publicationID }) {
+            guard existing.packageBytes == bytes else { throw PublishedGarmentFailure.conflict }
+            error = nil
+            return
+        }
+        var entries = try indexEntries()
+        guard !entries.contains(where: { $0.publicationID == garment.publicationID }) else { throw PublishedGarmentFailure.conflict }
+        let assets = persistedDiscoveryEntries.compactMap(\.asset)
+        if let existing = assets.first(where: { $0.publicationID == garment.publicationID }) {
+            guard existing.sha256 == PublishedGarmentPackage.sha256(bytes) else { throw PublishedGarmentFailure.conflict }
+        }
+        let storedBytes = try indexedPackageBytes(entries)
+        guard discoveryIndexReadable,
+              entries.count + assets.count < Self.maximumPackages,
+              storedBytes + assets.reduce(0, { $0 + $1.byteLength }) <= Self.maximumStoredBytes - bytes.count else {
+            throw PublishedGarmentFailure.limit
+        }
+        let destination = root.appendingPathComponent(garment.localID.uuidString + ".onyougarment")
+        let staging = root.appendingPathComponent(UUID().uuidString + ".tmp")
+        do {
+            try bytes.write(to: staging, options: [.completeFileProtection])
+            try FileManager.default.moveItem(at: staging, to: destination)
+            guard try Self.readPackage(at: destination) == bytes else { throw PublishedGarmentFailure.integrity }
+            entries.append(Entry(localID: garment.localID, publicationID: garment.publicationID,
+                                 filename: destination.lastPathComponent, sourceName: garment.sourceName))
+            try saveIndex(entries)
+            garments.append(garment)
+            error = nil
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    nonisolated private static func readVerifiedDiscoveryAsset(_ asset: DiscoveryAsset, at url: URL) throws -> Data {
+        let bytes = try readPackage(at: url)
+        guard bytes.count == asset.byteLength, PublishedGarmentPackage.sha256(bytes) == asset.sha256 else {
+            throw PublishedGarmentFailure.integrity
+        }
+        return bytes
+    }
 
     nonisolated private static func readPackage(at url: URL) throws -> Data {
+        try readBounded(at: url, maximumBytes: PublishedGarmentPackage.maximumBytes)
+    }
+
+    nonisolated private static func readBounded(at url: URL, maximumBytes: Int) throws -> Data {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard values.isRegularFile == true else { throw PublishedGarmentFailure.malformed }
-        guard let fileSize = values.fileSize, fileSize >= 0, fileSize <= PublishedGarmentPackage.maximumBytes else { throw PublishedGarmentFailure.limit }
+        guard let fileSize = values.fileSize, fileSize >= 0, fileSize <= maximumBytes else { throw PublishedGarmentFailure.limit }
         // Read a bounded snapshot even if a document provider changes the file
         // after the size check. Never map/copy its unbounded current contents.
         let handle = try FileHandle(forReadingFrom: url)
@@ -509,6 +613,119 @@ final class BrandGarmentStore {
         let trailing = try handle.read(upToCount: 1)
         guard bytes.count == fileSize, trailing?.isEmpty ?? true else { throw PublishedGarmentFailure.integrity }
         return bytes
+    }
+
+    private func importDiscovery(_ publication: ValidatedDiscoveryPublication) throws {
+        guard discoveryIndexReadable else { throw PublishedGarmentFailure.integrity }
+        let listing = publication.listing
+        let oldIndex = persistedDiscoveryEntries.firstIndex(where: { $0.listing.id == listing.id })
+        let oldEntry = oldIndex.map { persistedDiscoveryEntries[$0] }
+        if let oldEntry {
+            guard listing.revision >= oldEntry.listing.revision else { throw PublishedGarmentFailure.stale }
+            if listing.revision == oldEntry.listing.revision {
+                guard publication.envelopeByteLength == oldEntry.envelopeByteLength,
+                      publication.envelopeSHA256 == oldEntry.envelopeSHA256 else { throw PublishedGarmentFailure.conflict }
+                guard let asset = oldEntry.asset,
+                      (try? Self.readVerifiedDiscoveryAsset(asset, at: discoveryAssetsURL.appendingPathComponent(asset.fileName))) == nil else { return }
+                // An exact reimport can repair a missing/corrupt local copy without accepting changed bytes.
+            }
+            let previous = oldEntry.listing.listing
+            guard listing.listing.brandID == previous.brandID, listing.listing.productID == previous.productID,
+                  listing.listing.sizeID == previous.sizeID else { throw PublishedGarmentFailure.identityChanged }
+        } else {
+            guard persistedDiscoveryEntries.count < Self.maximumPackages else { throw PublishedGarmentFailure.limit }
+        }
+
+        let legacy = try indexEntries()
+        let otherAssets = persistedDiscoveryEntries.enumerated().compactMap { $0.offset == oldIndex ? nil : $0.element.asset }
+        let bytes = publication.garment?.packageBytes.count ?? 0
+        let packageCount = legacy.count + otherAssets.count + (publication.garment == nil ? 0 : 1)
+        let currentBytes = try indexedPackageBytes(legacy) + otherAssets.reduce(0) { $0 + $1.byteLength }
+        guard packageCount <= Self.maximumPackages, currentBytes <= Self.maximumStoredBytes - bytes else {
+            throw PublishedGarmentFailure.limit
+        }
+
+        var asset: DiscoveryAsset?
+        var written: URL?
+        do {
+            if let garment = publication.garment, let digest = publication.assetSHA256 {
+                if let oldAsset = oldEntry?.asset, oldAsset.publicationID == garment.publicationID,
+                   oldAsset.sha256 != digest { throw PublishedGarmentFailure.conflict }
+                if otherAssets.contains(where: { $0.publicationID == garment.publicationID && $0.sha256 != digest }) {
+                    throw PublishedGarmentFailure.conflict
+                }
+                if let entry = legacy.first(where: { $0.publicationID == garment.publicationID }),
+                   try Self.readPackage(at: root.appendingPathComponent(entry.filename)) != garment.packageBytes {
+                    throw PublishedGarmentFailure.conflict
+                }
+                let next = DiscoveryAsset(publicationID: garment.publicationID, fileID: UUID(),
+                                          byteLength: bytes, sha256: digest, sourceName: garment.sourceName)
+                try FileManager.default.createDirectory(at: discoveryAssetsURL, withIntermediateDirectories: true)
+                let url = discoveryAssetsURL.appendingPathComponent(next.fileName)
+                try garment.packageBytes.write(to: url, options: [.atomic, .completeFileProtection])
+                written = url
+                _ = try Self.readVerifiedDiscoveryAsset(next, at: url)
+                asset = next
+            }
+            let entry = DiscoveryIndexEntry(listing: listing, asset: asset, envelopeByteLength: publication.envelopeByteLength,
+                                            envelopeSHA256: publication.envelopeSHA256)
+            var updated = persistedDiscoveryEntries
+            if let oldIndex { updated[oldIndex] = entry } else { updated.append(entry) }
+            try saveDiscoveryIndex(updated, savedIDs: savedDiscoveryIDs)
+            persistedDiscoveryEntries = updated
+            discoveryListings = updated.map(\.listing)
+            cleanDiscoveryOrphans(referenced: Set(updated.compactMap { $0.asset?.fileName }))
+        } catch {
+            if let written { try? FileManager.default.removeItem(at: written) }
+            throw error
+        }
+    }
+
+    private func saveDiscoveryIndex(_ entries: [DiscoveryIndexEntry], savedIDs: Set<UUID>) throws {
+        let data = try PropertyListEncoder().encode(DiscoveryIndex(entries: entries, savedIDs: savedIDs))
+        guard data.count <= Self.maximumIndexBytes else { throw PublishedGarmentFailure.limit }
+        try data.write(to: discoveryIndexURL, options: [.atomic, .completeFileProtection])
+    }
+
+    private func loadDiscoveryIndex() throws {
+        guard FileManager.default.fileExists(atPath: discoveryIndexURL.path) else {
+            discoveryIndexReadable = true
+            cleanDiscoveryOrphans(referenced: [])
+            return
+        }
+        let data = try Self.readBounded(at: discoveryIndexURL, maximumBytes: Self.maximumIndexBytes)
+        let index = try PropertyListDecoder().decode(DiscoveryIndex.self, from: data)
+        let ids = Set(index.entries.map(\.listing.id))
+        let assets = index.entries.compactMap(\.asset)
+        guard index.entries.count <= Self.maximumPackages, ids.count == index.entries.count, index.savedIDs.isSubset(of: ids),
+              Set(assets.map(\.fileID)).count == assets.count else { throw PublishedGarmentFailure.malformed }
+        var storedBytes = 0
+        for entry in index.entries {
+            guard DiscoveryPublication.validStoredListing(entry.listing),
+                  entry.envelopeByteLength > 0, entry.envelopeByteLength <= DiscoveryPublication.maximumEnvelopeBytes,
+                  PublishedGarmentPackage.hash(entry.envelopeSHA256),
+                  entry.listing.isWithdrawn == (entry.asset == nil) else { throw PublishedGarmentFailure.integrity }
+            if let asset = entry.asset {
+                guard asset.byteLength > 0, asset.byteLength <= Self.maximumPackageBytes,
+                      storedBytes <= Self.maximumStoredBytes - asset.byteLength,
+                      PublishedGarmentPackage.hash(asset.sha256),
+                      DiscoveryPublication.validAssetFileName(asset.sourceName) else { throw PublishedGarmentFailure.integrity }
+                storedBytes += asset.byteLength
+            }
+        }
+        persistedDiscoveryEntries = index.entries
+        discoveryListings = index.entries.map(\.listing)
+        savedDiscoveryIDs = index.savedIDs
+        discoveryIndexReadable = true
+        cleanDiscoveryOrphans(referenced: Set(assets.map(\.fileName)))
+    }
+
+    private func cleanDiscoveryOrphans(referenced: Set<String>) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: discoveryAssetsURL, includingPropertiesForKeys: nil) else { return }
+        for file in files where !referenced.contains(file.lastPathComponent)
+            && file.pathExtension == "onyougarment" && UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     private func indexEntries() throws -> [Entry] {

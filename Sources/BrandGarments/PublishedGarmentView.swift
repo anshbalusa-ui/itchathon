@@ -4,7 +4,7 @@ import UIKit
 
 struct BrandGarmentView: View {
     let scans: AvatarScanStore
-    @State private var store = BrandGarmentStore()
+    let store: BrandGarmentStore
     @State private var importing = false
     var body: some View {
         List {

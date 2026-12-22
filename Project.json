@@ -22,6 +22,14 @@
           "CFBundleVersion": "1",
           "ITSAppUsesNonExemptEncryption": false,
           "UILaunchScreen": {},
+          "UTExportedTypeDeclarations": [
+            {
+              "UTTypeIdentifier": "app.onyou.discovery-publication",
+              "UTTypeDescription": "On You Discovery Publication",
+              "UTTypeConformsTo": ["public.json"],
+              "UTTypeTagSpecification": {"public.filename-extension": ["onyoudiscovery"]}
+            }
+          ],
           "UISupportedInterfaceOrientations": [
             "UIInterfaceOrientationPortrait",
             "UIInterfaceOrientationPortraitUpsideDown",
@@ -85,6 +93,14 @@
       "sources": [
         {
           "path": "Tests"
+        },
+        {
+          "path": "Tools/PreparedGarment/fixtures/sewn-tee/OnYou-Sewn-Tee.onyougarment",
+          "buildPhase": "resources"
+        },
+        {
+          "path": "Tools/PreparedGarment/fixtures/sewn-tee/preview-receipt.json",
+          "buildPhase": "resources"
         }
       ],
       "dependencies": [

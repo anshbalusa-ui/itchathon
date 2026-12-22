@@ -3,6 +3,7 @@ import SwiftUI
 struct ClosetView: View {
   var store: ClosetStore
   var scans: AvatarScanStore
+  var publications: BrandGarmentStore
   @State private var adding = false
 
   var body: some View {
@@ -30,7 +31,7 @@ struct ClosetView: View {
     .toolbar {
       ToolbarItem(placement: .topBarLeading) {
         NavigationLink {
-          BrandGarmentView(scans: scans)
+          BrandGarmentView(scans: scans, store: publications)
         } label: {
           Label("Published garments", systemImage: "tshirt.circle")
         }
