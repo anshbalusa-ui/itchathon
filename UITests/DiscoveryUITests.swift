@@ -97,6 +97,19 @@ final class DiscoveryUITests: XCTestCase {
         XCTAssertTrue(product.wait(for: \.label, toEqual: secondName, timeout: 10))
         app.tabBars.buttons["Body"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["body.scene"].waitForExistence(timeout: 10))
+
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        openDiscover(app)
+        XCTAssertTrue(product.wait(for: \.label, toEqual: secondName, timeout: 10))
+        let cardScroll = app.scrollViews.firstMatch
+        XCTAssertTrue(cardScroll.isHittable)
+        let details = app.buttons["discover.details"]
+        for _ in 0..<5 where !details.isHittable { cardScroll.swipeUp() }
+        XCTAssertTrue(details.isHittable, "The largest text size must leave a scrollable path to product actions.")
+        details.tap()
+        XCTAssertTrue(app.navigationBars["Product details"].waitForExistence(timeout: 8))
     }
 
     func testDiscoverSwitchesBetweenExploreAndSaved() {

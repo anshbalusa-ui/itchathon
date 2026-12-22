@@ -16,6 +16,7 @@ struct DiscoverView: View {
     @State private var presentedKey: PresentationKey?
     @State private var presentedGarment: PublishedGarment?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var listings: [DiscoveryListing] {
         store.discoveryListings.filter { savedOnly ? store.savedDiscoveryIDs.contains($0.id) : !$0.isWithdrawn }
@@ -36,10 +37,13 @@ struct DiscoverView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let compact = dynamicTypeSize.isAccessibilitySize || geometry.size.height < 480
             VStack(spacing: 0) {
-                header
+                header(showSummary: !compact)
                 if let selected {
-                    product(selected, height: max(210, min(geometry.size.height * 0.49, 460)))
+                    let height = compact ? max(180, min(300, geometry.size.height * 0.4))
+                        : max(210, min(geometry.size.height * 0.49, 460))
+                    product(selected, height: height, compact: compact)
                 } else {
                     empty
                 }
@@ -93,15 +97,17 @@ struct DiscoverView: View {
         }
     }
 
-    private var header: some View {
+    private func header(showSummary: Bool) -> some View {
         VStack(spacing: 10) {
-            HStack {
-                Label("YOUR LOCAL EDIT", systemImage: "sparkles")
-                    .font(.caption2.weight(.semibold)).tracking(1.5)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(listings.count) \(listings.count == 1 ? "listing" : "listings")")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            if showSummary {
+                HStack {
+                    Label("YOUR LOCAL EDIT", systemImage: "sparkles")
+                        .font(.caption2.weight(.semibold)).tracking(1.5)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(listings.count) \(listings.count == 1 ? "listing" : "listings")")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
             Picker("Discovery collection", selection: $savedOnly) {
                 Text("Explore").tag(false)
@@ -136,14 +142,48 @@ struct DiscoverView: View {
         .accessibilityIdentifier("discover.empty")
     }
 
-    private func product(_ publication: DiscoveryListing, height: CGFloat) -> some View {
+    private func product(_ publication: DiscoveryListing, height: CGFloat, compact: Bool) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                Label("Nonpersonal reference", systemImage: "figure.stand")
-                    .font(.caption.weight(.semibold))
-                    .accessibilityIdentifier("discover.reference")
-                Spacer()
-                Text("Fit Model A").font(.caption)
+            if compact {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            preview(publication, height: height, pagesOnSwipe: false)
+                                .id("discover.preview.top")
+                            productInfo(publication, compact: true)
+                        }
+                    }
+                    .onChange(of: publication.id) { _, _ in reader.scrollTo("discover.preview.top", anchor: .top) }
+                }
+            } else {
+                preview(publication, height: height, pagesOnSwipe: true)
+                ScrollView { productInfo(publication, compact: false) }
+                if let hint {
+                    Text(hint).font(.caption2).foregroundStyle(.secondary)
+                        .padding(.horizontal, 12).padding(.bottom, 4)
+                        .accessibilityHidden(true)
+                }
+            }
+            navigation(compact: compact)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: publication.id)
+    }
+
+    private func preview(_ publication: DiscoveryListing, height: CGFloat, pagesOnSwipe: Bool) -> some View {
+        VStack(spacing: 0) {
+            let referenceLabel = Label("Nonpersonal reference", systemImage: "figure.stand")
+                .font(.caption.weight(.semibold))
+                .accessibilityIdentifier("discover.reference")
+            Group {
+                if pagesOnSwipe {
+                    HStack {
+                        referenceLabel
+                        Spacer()
+                        Text("Fit Model A").font(.caption)
+                    }
+                } else {
+                    referenceLabel.frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 20).padding(.bottom, 8)
@@ -152,13 +192,17 @@ struct DiscoverView: View {
 
             ZStack {
                 if scene.scene != nil && scene.issue == nil {
-                    DiscoveryViewport(model: scene, onStep: step)
+                    let viewport = DiscoveryViewport(model: scene, onStep: pagesOnSwipe ? step : nil)
                         .opacity(loading ? 0 : 1)
                         .allowsHitTesting(!loading)
                         .accessibilityHidden(loading)
-                        .accessibilityScrollAction { edge in
+                    if pagesOnSwipe {
+                        viewport.accessibilityScrollAction { edge in
                             if edge == .bottom { step(1) } else if edge == .top { step(-1) }
                         }
+                    } else {
+                        viewport
+                    }
                 }
                 if loading {
                     ProgressView("Preparing garment…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -172,63 +216,64 @@ struct DiscoverView: View {
                     .gesture(DragGesture(minimumDistance: 55).onEnded { drag in
                         guard abs(drag.translation.height) > abs(drag.translation.width) * 1.25 else { return }
                         step(drag.translation.height < 0 ? 1 : -1)
-                    })
+                    }, including: pagesOnSwipe ? .all : .none)
                 }
             }
             .frame(height: height)
             .background(Color(uiColor: .secondarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 24))
             .padding(.horizontal, 12)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(publication.listing.brandName).font(.caption.weight(.semibold)).textCase(.uppercase).tracking(1.2)
-                                .foregroundStyle(.secondary).accessibilityIdentifier("discover.brand")
-                            Text(publication.listing.productName).font(.title2.weight(.semibold))
-                                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("discover.product")
-                            Text("Size \(publication.listing.sizeLabel) · Published preview")
-                                .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("discover.size")
-                        }
-                        Spacer(minLength: 12)
-                        Button {
-                            store.setDiscoverySaved(publication.id, saved: !store.savedDiscoveryIDs.contains(publication.id))
-                        } label: {
-                            Image(systemName: store.savedDiscoveryIDs.contains(publication.id) ? "bookmark.fill" : "bookmark")
-                                .font(.title3).frame(width: 48, height: 48)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
-                        }
-                        .accessibilityLabel(store.savedDiscoveryIDs.contains(publication.id) ? "Unsave product" : "Save product")
-                        .accessibilityValue(store.savedDiscoveryIDs.contains(publication.id) ? "Saved" : "Not saved")
-                        .accessibilityIdentifier("discover.save")
-                    }
-                    if !publication.listing.description.isEmpty {
-                        Text(publication.listing.description).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                    HStack(spacing: 8) {
-                        angleButton("Front", symbol: "person", action: { scene.orbit(to: 0) })
-                        angleButton("Back", symbol: "person.fill", action: { scene.orbit(to: .pi) })
-                        angleButton("Reset", symbol: "arrow.counterclockwise", action: { scene.reset() })
-                        Spacer(minLength: 0)
-                        Button("Details", systemImage: "info.circle") { details = true }
-                            .font(.subheadline.weight(.medium)).accessibilityIdentifier("discover.details")
-                            .frame(minHeight: 44)
-                    }
-                    Text(scene.issue == nil ? "Fit Model A · Visual preview, not verified fit" : "No personal placement or fit assessment")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("discover.disclaimer")
-                }
-                .padding(.horizontal, 20).padding(.vertical, 16)
-            }
-            if let hint {
-                Text(hint).font(.caption2).foregroundStyle(.secondary)
-                    .padding(.horizontal, 12).padding(.bottom, 4)
-                    .accessibilityHidden(true)
-            }
-            navigation
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: publication.id)
+    }
+
+    private func productInfo(_ publication: DiscoveryListing, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(publication.listing.brandName).font(.caption.weight(.semibold)).textCase(.uppercase).tracking(1.2)
+                        .foregroundStyle(.secondary).accessibilityIdentifier("discover.brand")
+                    Text(publication.listing.productName).font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader).accessibilityIdentifier("discover.product")
+                    Text("Size \(publication.listing.sizeLabel) · Published preview")
+                        .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("discover.size")
+                }
+                Spacer(minLength: 12)
+                Button {
+                    store.setDiscoverySaved(publication.id, saved: !store.savedDiscoveryIDs.contains(publication.id))
+                } label: {
+                    Image(systemName: store.savedDiscoveryIDs.contains(publication.id) ? "bookmark.fill" : "bookmark")
+                        .font(.title3).frame(width: 48, height: 48)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
+                }
+                .accessibilityLabel(store.savedDiscoveryIDs.contains(publication.id) ? "Unsave product" : "Save product")
+                .accessibilityValue(store.savedDiscoveryIDs.contains(publication.id) ? "Saved" : "Not saved")
+                .accessibilityIdentifier("discover.save")
+            }
+            if !publication.listing.description.isEmpty {
+                Text(publication.listing.description).font(.subheadline).foregroundStyle(.secondary)
+                    .lineLimit(compact ? nil : 2)
+            }
+            if compact {
+                VStack(alignment: .leading, spacing: 4) { inspectionButtons(withSpacer: false) }
+            } else {
+                HStack(spacing: 8) { inspectionButtons(withSpacer: true) }
+            }
+            Text(scene.issue == nil ? "Fit Model A · Visual preview, not verified fit" : "No personal placement or fit assessment")
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("discover.disclaimer")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 16)
+    }
+
+    @ViewBuilder
+    private func inspectionButtons(withSpacer: Bool) -> some View {
+        angleButton("Front", symbol: "person", action: { scene.orbit(to: 0) })
+        angleButton("Back", symbol: "person.fill", action: { scene.orbit(to: .pi) })
+        angleButton("Reset", symbol: "arrow.counterclockwise", action: { scene.reset() })
+        if withSpacer { Spacer(minLength: 0) }
+        Button("Details", systemImage: "info.circle") { details = true }
+            .font(.subheadline.weight(.medium)).accessibilityIdentifier("discover.details")
+            .frame(minHeight: 44)
     }
 
     private var hint: String? {
@@ -246,21 +291,32 @@ struct DiscoverView: View {
             .accessibilityIdentifier("discover.\(title.lowercased())")
     }
 
-    private var navigation: some View {
+    private func navigation(compact: Bool) -> some View {
         HStack {
-            Button("Previous", systemImage: "chevron.up") { step(-1) }
+            pageButton("Previous", symbol: "chevron.up", compact: compact, direction: -1)
                 .disabled(position == 0).accessibilityIdentifier("discover.previous")
             Spacer()
             Text("\(position + 1) / \(listings.count)").monospacedDigit()
                 .accessibilityLabel("Product \(position + 1) of \(listings.count)")
                 .accessibilityIdentifier("discover.position")
             Spacer()
-            Button("Next", systemImage: "chevron.down") { step(1) }
+            pageButton("Next", symbol: "chevron.down", compact: compact, direction: 1)
                 .disabled(position + 1 >= listings.count).accessibilityIdentifier("discover.next")
         }
         .font(.caption.weight(.semibold)).frame(minHeight: 48)
         .padding(.horizontal, 20)
         .background(.bar)
+    }
+
+    private func pageButton(_ title: LocalizedStringKey, symbol: String, compact: Bool, direction: Int) -> some View {
+        Button { step(direction) } label: {
+            if compact {
+                Label(title, systemImage: symbol).labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+            } else {
+                Label(title, systemImage: symbol)
+            }
+        }
+        .accessibilityLabel(Text(title))
     }
 
     private func step(_ direction: Int) {

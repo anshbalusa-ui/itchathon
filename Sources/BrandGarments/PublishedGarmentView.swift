@@ -210,10 +210,21 @@ private struct PublishedGarmentViewport: UIViewRepresentable {
         var appliedRequest: Int?
     }
 
+    private final class Viewport: SCNView {
+        private var drawnSize = CGSize.zero
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard !bounds.isEmpty, bounds.size != drawnSize else { return }
+            drawnSize = bounds.size
+            setNeedsDisplay()
+        }
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> SCNView {
-        let view = SCNView()
+        let view = Viewport()
         view.scene = scene
         view.backgroundColor = .secondarySystemBackground
         view.autoenablesDefaultLighting = true
@@ -233,6 +244,7 @@ private struct PublishedGarmentViewport: UIViewRepresentable {
         camera.eulerAngles = SCNVector3(0, rear ? Float.pi : 0, 0)
         view.defaultCameraController.target = SCNVector3(0, 0.9, 0)
         SCNTransaction.commit()
+        view.setNeedsDisplay()
     }
 }
 

@@ -47,24 +47,6 @@ final class PreparedGarmentUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["brandGarment.nonpersonal"].label.contains("authored nonpersonal reference"))
         XCTAssertTrue(app.staticTexts["brandGarment.personalCompatibility"].exists)
 
-        let front = app.buttons["brandGarment.front"]
-        let back = app.buttons["brandGarment.back"]
-        let reset = app.buttons["brandGarment.reset"]
-        XCTAssertTrue(front.exists && back.exists && reset.exists)
-        back.tap()
-        XCTAssertEqual(scene.value as? String, "back")
-        front.tap()
-        XCTAssertEqual(scene.value as? String, "front")
-        back.tap()
-        reset.tap()
-        XCTAssertEqual(scene.value as? String, "front")
-
-        let visibility = app.buttons["brandGarment.visibility"]
-        XCTAssertEqual(visibility.value as? String, "visible")
-        visibility.tap()
-        XCTAssertEqual(visibility.value as? String, "hidden")
-        visibility.tap()
-        XCTAssertEqual(visibility.value as? String, "visible")
         func cropScene(_ screenshot: XCUIScreenshot) throws -> CGImage {
             let image = try XCTUnwrap(screenshot.image.cgImage)
             let scale = CGFloat(image.width) / app.frame.width
@@ -97,16 +79,35 @@ final class PreparedGarmentUITests: XCTestCase {
                 }
             }
         }
-        XCTAssertGreaterThan(upperBadgePixels, 0, "The asymmetric orange badge must render in the upper half of the front garment.")
+        XCTAssertGreaterThan(upperBadgePixels, 0, "The orange badge must render on the initial front without camera or visibility input.")
         XCTAssertGreaterThan(upperBadgePixels, lowerBadgePixels, "The OBJ/ImageIO V conversion must keep the badge above the garment midpoint.")
         if hasYellowMark {
             XCTAssertGreaterThan(upperYellowPixels, lowerYellowPixels, "The yellow mark must also appear above the garment midpoint.")
         }
 
         let initial = XCTAttachment(screenshot: beforeGesture)
-        initial.name = "prepared-garment-before-camera-gesture"
+        initial.name = "prepared-garment-initial-front"
         initial.lifetime = .keepAlways
         add(initial)
+
+        let front = app.buttons["brandGarment.front"]
+        let back = app.buttons["brandGarment.back"]
+        let reset = app.buttons["brandGarment.reset"]
+        XCTAssertTrue(front.exists && back.exists && reset.exists)
+        back.tap()
+        XCTAssertEqual(scene.value as? String, "back")
+        front.tap()
+        XCTAssertEqual(scene.value as? String, "front")
+        back.tap()
+        reset.tap()
+        XCTAssertEqual(scene.value as? String, "front")
+
+        let visibility = app.buttons["brandGarment.visibility"]
+        XCTAssertEqual(visibility.value as? String, "visible")
+        visibility.tap()
+        XCTAssertEqual(visibility.value as? String, "hidden")
+        visibility.tap()
+        XCTAssertEqual(visibility.value as? String, "visible")
         let sceneCoordinate = scene.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         sceneCoordinate.press(forDuration: 0.1, thenDragTo: scene.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
         let afterOrbit = try cropScene(app.screenshot())

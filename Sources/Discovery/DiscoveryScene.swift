@@ -85,7 +85,7 @@ final class DiscoveryScene {
 
 struct DiscoveryViewport: UIViewRepresentable {
     let model: DiscoveryScene
-    let onStep: (Int) -> Void
+    let onStep: ((Int) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, onStep: onStep) }
 
@@ -100,8 +100,8 @@ struct DiscoveryViewport: UIViewRepresentable {
         view.isAccessibilityElement = true
         view.accessibilityIdentifier = "discover.scene"
         view.accessibilityLabel = "Nonpersonal Fit Model A wearing the published garment"
-        view.accessibilityHint = "Swipe vertically for products. Drag horizontally to rotate, or pinch to zoom. Angle and navigation buttons are also available."
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
+        pan.delegate = context.coordinator
         let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinch(_:)))
         view.addGestureRecognizer(pan)
         view.addGestureRecognizer(pinch)
@@ -111,6 +111,9 @@ struct DiscoveryViewport: UIViewRepresentable {
 
     func updateUIView(_ view: SCNView, context: Context) {
         context.coordinator.onStep = onStep
+        view.accessibilityHint = onStep == nil
+            ? "Drag horizontally to rotate or pinch to zoom. Use Previous and Next to change products."
+            : "Swipe vertically for products. Drag horizontally to rotate, or pinch to zoom. Angle and navigation buttons are also available."
         if view.scene !== model.scene { view.scene = model.scene }
         view.pointOfView = model.cameraNode
         view.accessibilityValue = "Angle \(Int((model.yaw * 180 / .pi).rounded())) degrees, distance \(String(format: "%.2f", model.distance)) meters"
@@ -123,17 +126,23 @@ struct DiscoveryViewport: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let model: DiscoveryScene
-        var onStep: (Int) -> Void
+        var onStep: ((Int) -> Void)?
         weak var view: SCNView?
         private var startingYaw: Float = 0
         private var startingDistance: Float = 0
         private var vertical: Bool?
 
-        init(model: DiscoveryScene, onStep: @escaping (Int) -> Void) {
+        init(model: DiscoveryScene, onStep: ((Int) -> Void)?) {
             self.model = model
             self.onStep = onStep
+        }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard onStep == nil, let pan = gesture as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
         }
 
         @objc func pan(_ gesture: UIPanGestureRecognizer) {
@@ -151,7 +160,7 @@ struct DiscoveryViewport: UIViewRepresentable {
             }
             if gesture.state == .ended && vertical == true {
                 let speed = gesture.velocity(in: gesture.view).y
-                if abs(delta.y) > 55 || abs(speed) > 600 { onStep(delta.y < 0 ? 1 : -1) }
+                if abs(delta.y) > 55 || abs(speed) > 600 { onStep?(delta.y < 0 ? 1 : -1) }
             }
         }
 

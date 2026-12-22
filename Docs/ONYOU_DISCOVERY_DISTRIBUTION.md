@@ -13,6 +13,8 @@ The flow is local: **Studio project → saved revision and size → preview and 
 
 These are [real browser exports](../DevelopmentAssets/OnYouDiscoveryDemo/receipt.json) of two garments derived from the existing CC0 parametric template. Both use the bundled [CC0 reference body](../DevelopmentAssets/HumanShowcase/NOTICE.txt). The sample link uses `example.test`; it is not a live storefront. No samples are inserted into the app's store at launch. See [Studio's workflow](../Studio/README.md#distribute-to-native-discover) to create a publication from your own saved design.
 
+At accessibility text sizes or in a short window, scroll the whole product card to reach its details and use the **Previous** and **Next** arrows to change products. The card still identifies the reference as nonpersonal.
+
 ## What transfers
 
 A listing carries public brand and product information, one supported size, and the exact verified `.onyougarment` bytes. [The envelope contract](../Shared/Contracts/discovery-publication.schema.json) binds those bytes and the existing brand/product/size identity. Consumer exports exclude sewing patterns, design history, measurements, grading, and manufacturing files. Normal `.onyougarment` files still open in **Closet → Published garments** and do not count as Discovery approvals.
