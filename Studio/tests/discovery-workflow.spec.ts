@@ -50,6 +50,22 @@ function publicGarment(publication: DiscoveryPublication): PublishedGarmentPacka
   return record;
 }
 
+test('listing review exposes only the consumer preview and returns to the design tools', async ({ page }) => {
+  await page.goto('/');
+  await startProject(page, 'Preview review');
+  const designCanvas = page.locator('.preview-grid canvas');
+  const layout = page.getByRole('group', { name: 'Preview layout', exact: true });
+  await expect(designCanvas).toBeVisible();
+  await openDiscovery(page);
+  const consumer = page.getByRole('region', { name: 'Exact consumer listing preview' });
+  await expect(consumer.locator('canvas')).toBeVisible();
+  await expect(designCanvas).toBeHidden();
+  await expect(layout).toBeHidden();
+  await page.getByRole('tab', { name: 'Measurements', exact: true }).click();
+  await expect(designCanvas).toBeVisible();
+  await expect(layout).toBeVisible();
+});
+
 test('Studio approves two public garment meshes, re-exports, updates and withdraws for native Files', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   const errors: string[] = [];

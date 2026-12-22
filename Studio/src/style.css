@@ -177,6 +177,8 @@ button.color-swatch:focus-visible { outline: 3px solid #698763; outline-offset: 
 .viewer-caption { flex-direction: column; align-items: flex-start; font-size: 9px; }
 
 .discovery-panel { margin-top: 22px; padding: 20px; border: 1px solid var(--border); border-radius: 5px; background: #fcfdf9; }
+/* The consumer review owns the viewport; keep the design canvas parked for a return to editing. */
+.design-canvas:has(.discovery-panel) > :is(.canvas-toolbar, .preview-grid, .preview-limits, .inline-warning) { display: none; }
 .discovery-panel .section-heading { align-items: flex-start; gap: 16px; }
 .discovery-panel .section-heading p { margin-top: 5px; color: var(--muted); font-size: 11px; }
 .revision-badge { flex-shrink: 0; color: #4c6248; background: #e8eee3; border-radius: 3px; padding: 4px 8px; font-size: 10px; }
