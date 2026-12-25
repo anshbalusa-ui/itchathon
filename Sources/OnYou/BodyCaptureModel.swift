@@ -113,11 +113,11 @@ final class BodyCaptureModel {
       cameraStatus.pendingStart = false
       guard started else {
         cameraStatus.calibrated = false
-        cameraStatus.instruction = "Keep iPhone steady."
+        cameraStatus.instruction = "Frame them from the front again, then tap Start scan."
         return
       }
       cameraStatus.mode = .capturing
-      cameraStatus.instruction = "Hold there."
+      cameraStatus.instruction = "Scan started. Walk slowly around them while they stay still."
       beginDiagnosticStage(.bodyPass)
     }
   }

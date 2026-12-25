@@ -4,34 +4,40 @@ import XCTest
 
 final class BodyCaptureTurnTests: XCTestCase {
   private let up = SIMD3<Float>(0, 1, 0)
-  private let reference = SIMD3<Float>(1, 0, 0)
 
-  func testTurningSubjectWithFixedPhoneCompletes() {
+  func testWalkingAroundStationarySubjectCompletesInEitherDirection() {
+    let baseline = orbitBaseline()
+    for direction in [-1, 1] {
+      var turn = BodyCaptureTurn()
+      var coverage = BodyCaptureCoverage()
+      var result = turn.feedback(coverage: coverage)
+      for step in 0...72 {
+        let position = orbitPosition(degrees: direction * step * 5, around: baseline.targetWorld)
+        result = observe(&turn, &coverage, yaw: baseline.azimuth(from: position),
+                         at: 1 + Double(step) * 0.3, fullBody: step < 3)
+        if result.captureComplete { break }
+      }
+      XCTAssertTrue(result.captureComplete)
+      XCTAssertEqual(result.completedViews, Set(BodyCaptureView.allCases))
+      XCTAssertEqual(turn.direction, direction)
+      XCTAssertTrue(coverage.hasCoverage())
+    }
+  }
+
+  func testStandingAtFrontCannotFillCoverageByChangingHeightOrDistance() {
+    let baseline = orbitBaseline()
     var turn = BodyCaptureTurn()
     var coverage = BodyCaptureCoverage()
-    var result = turn.feedback(coverage: coverage)
-    for step in 0...72 {
-      result = observe(&turn, &coverage, yaw: bodyYaw(step * 5), at: 1 + Double(step) * 0.3, fullBody: step < 3)
-      if result.captureComplete { break }
+    for step in 0..<72 {
+      let position = baseline.targetWorld + SIMD3(0, Float(step) * 0.01, 1.8 + Float(step) * 0.01)
+      let result = observe(&turn, &coverage, yaw: baseline.azimuth(from: position),
+                           at: 1 + Double(step) * 0.3, fullBody: true)
+      XCTAssertFalse(result.captureComplete)
     }
-    XCTAssertTrue(result.captureComplete)
-    XCTAssertEqual(result.completedViews, Set(BodyCaptureView.allCases))
-    XCTAssertEqual(turn.direction, 1)
-    XCTAssertTrue(coverage.hasCoverage())
-    XCTAssertFalse(coverage.record(sampleID: 200, imageURL: imageURL(0), azimuth: radians(358), fullBody: true))
-
-    for moves in [false, true] {
-      var stationary = BodyCaptureTurn()
-      var repeated = BodyCaptureCoverage()
-      for step in 0..<120 {
-        let translation = SIMD3<Float>(moves ? Float(step) * 0.01 : 0, 0, 0)
-        let result = observe(&stationary, &repeated, yaw: bodyYaw(0, translation: translation),
-                             at: 1 + Double(step) * 0.3, fullBody: true)
-        XCTAssertFalse(result.captureComplete)
-      }
-      XCTAssertEqual(repeated.viewpoints.count, 1)
-      XCTAssertNil(stationary.direction)
-    }
+    XCTAssertEqual(coverage.viewpoints.count, 1)
+    XCTAssertNil(turn.direction)
+    XCTAssertNil(baseline.azimuth(from: baseline.targetWorld + up))
+    XCTAssertNil(baseline.azimuth(from: SIMD3(.nan, 0, 0)))
   }
 
   func testMissingBackSectorKeepsAcceptedViews() {
@@ -93,10 +99,6 @@ final class BodyCaptureTurnTests: XCTestCase {
   }
 
   func testUncertainAndDiscontinuousPoseDoesNotFillCoverage() {
-    XCTAssertNil(BodyCaptureTurn.yaw(shoulders: reference, hips: SIMD3(0, 0, 1), referenceAxis: reference, up: up))
-    XCTAssertNil(BodyCaptureTurn.horizontalAxis(shoulders: up, hips: reference, up: up))
-    XCTAssertNil(BodyCaptureTurn.horizontalAxis(shoulders: SIMD3(.nan, 0, 0), hips: reference, up: up))
-
     var turn = BodyCaptureTurn()
     var coverage = BodyCaptureCoverage()
     _ = observe(&turn, &coverage, yaw: 0, at: 1, fullBody: true)
@@ -131,10 +133,13 @@ final class BodyCaptureTurnTests: XCTestCase {
   func testAlignedPosesMustSurroundSubject() {
     var coverage = BodyCaptureCoverage()
     var poses: [Int: BodyCaptureReconstructedPose] = [:]
+    let baseline = orbitBaseline()
     for sampleID in 0..<72 {
+      let position = orbitPosition(degrees: sampleID * 5, around: baseline.targetWorld)
+      let angle = tryUnwrap(baseline.azimuth(from: position))
       XCTAssertTrue(coverage.record(sampleID: sampleID, imageURL: imageURL(sampleID),
-                                    azimuth: radians(sampleID * 5), fullBody: sampleID < 4))
-      // Native coordinates are rotated and mirrored relative to the stored subject labels.
+                                    azimuth: angle, fullBody: sampleID < 4))
+      // Native coordinates can be rotated and mirrored relative to the ARKit orbit.
       poses[sampleID] = nativePose(degrees: 33 - (sampleID == 1 ? 1 : sampleID * 5))
     }
     XCTAssertTrue(coverage.hasCoverage())
@@ -178,12 +183,16 @@ final class BodyCaptureTurnTests: XCTestCase {
     }
   }
 
-  private func bodyYaw(_ degrees: Int, translation: SIMD3<Float> = .zero) -> Double? {
-    let root = SIMD3<Float>(0, 0, -2) - translation
-    let shoulder = root + SIMD3<Float>(0, 0.5, 0)
-    let half = simd_quatf(angle: Float(radians(degrees)), axis: up).act(reference) * 0.25
-    return BodyCaptureTurn.yaw(leftShoulder: shoulder - half, rightShoulder: shoulder + half,
-                               leftHip: root - half, rightHip: root + half, referenceAxis: reference, up: up)
+  private func orbitBaseline() -> BodyCaptureBaseline {
+    let subject = SIMD3<Float>(1.2, 1, -0.6)
+    var transform = matrix_identity_float4x4
+    transform.columns.3 = SIMD4(orbitPosition(degrees: 0, around: subject), 1)
+    return BodyCaptureBaseline(radius: 2, targetWorld: subject, cameraTransform: transform)
+  }
+
+  private func orbitPosition(degrees: Int, around target: SIMD3<Float>) -> SIMD3<Float> {
+    let angle = Float(radians(degrees))
+    return target + SIMD3(2 * sin(angle), 0.2, 2 * cos(angle))
   }
 
   private func nativePose(degrees: Int) -> BodyCaptureReconstructedPose {

@@ -53,6 +53,8 @@ final class BodyCaptureSpatialGuide {
     SCNTransaction.begin()
     SCNTransaction.disableActions = true
     root.simdTransform = state.placement.transform
+    // Keep the guide centered at the lock point but readable from the sides and back.
+    if let angle = state.yaw { halo.eulerAngles.y = Float(angle) }
     halo.simdScale = SIMD3(state.placement.halfSize.x, state.placement.halfSize.y, state.placement.halfSize.x)
     root.isHidden = false
     if reduceMotion {

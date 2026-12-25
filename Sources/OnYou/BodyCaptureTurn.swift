@@ -1,5 +1,4 @@
 import Foundation
-import simd
 
 enum BodyCaptureView: Int, CaseIterable, Sendable {
   case front, firstSide, back, secondSide
@@ -25,9 +24,9 @@ enum BodyCaptureView: Int, CaseIterable, Sendable {
 
   fileprivate var request: String {
     switch self {
-    case .front: "Face the camera."
-    case .back: "Show their back."
-    case .firstSide, .secondSide: "Show this side."
+    case .front: "Walk back to the front."
+    case .back: "Walk behind them."
+    case .firstSide, .secondSide: "Walk to the highlighted side."
     }
   }
 }
@@ -87,30 +86,7 @@ struct BodyCaptureTurn {
     }
   }
 
-  static func horizontalAxis(shoulders: SIMD3<Float>, hips: SIMD3<Float>, up: SIMD3<Float>) -> SIMD3<Float>? {
-    guard let up = unit(up), let shoulder = unit(shoulders - up * simd_dot(shoulders, up)),
-          let hip = unit(hips - up * simd_dot(hips, up)),
-          simd_dot(shoulder, hip) >= cos(Float(20 * .pi / 180 + tolerance)) else { return nil }
-    return unit(shoulder + hip)
-  }
-
-  static func yaw(leftShoulder: SIMD3<Float>, rightShoulder: SIMD3<Float>,
-                  leftHip: SIMD3<Float>, rightHip: SIMD3<Float>,
-                  referenceAxis: SIMD3<Float>, up: SIMD3<Float>) -> Double? {
-    yaw(shoulders: rightShoulder - leftShoulder, hips: rightHip - leftHip, referenceAxis: referenceAxis, up: up)
-  }
-
-  static func yaw(shoulders: SIMD3<Float>, hips: SIMD3<Float>,
-                  referenceAxis: SIMD3<Float>, up: SIMD3<Float>) -> Double? {
-    guard let up = unit(up), let axis = horizontalAxis(shoulders: shoulders, hips: hips, up: up),
-          let reference = unit(referenceAxis - up * simd_dot(referenceAxis, up)) else { return nil }
-    return atan2(Double(simd_dot(up, simd_cross(reference, axis))), Double(simd_dot(reference, axis)))
-  }
-
-  private static func unit(_ vector: SIMD3<Float>) -> SIMD3<Float>? {
-    let length = simd_length(vector)
-    return length.isFinite && length > 1e-6 ? vector / length : nil
-  }
+  var currentAzimuth: Double? { lastPose?.yaw }
 
   mutating func resetObservation() {
     lastTimestamp = nil
@@ -178,25 +154,25 @@ struct BodyCaptureTurn {
       let direction = direction ?? 1
       let view = BodyCaptureView.nearest(to: target, direction: direction)
       if let current = lastPose?.yaw {
-        let delta = BodyCaptureCoverage.signed(target - current) * Double(direction)
+        let delta = BodyCaptureCoverage.signed(target - current)
         if abs(delta) <= Self.targetWindow + Self.tolerance, distinctYaw != nil {
           instruction = "Hold there."
         } else if abs(delta) <= Self.tolerance {
           instruction = view.request
         } else {
-          instruction = delta > 0 ? "Turn a little farther." : "Turn back slightly."
+          instruction = delta > 0 ? "Step to your right around them." : "Step to your left around them."
         }
       } else {
         instruction = view.request
       }
     } else if isRecovering {
-      instruction = "There aren’t enough clear views. Retake with a slower turn and steady arms."
+      instruction = "Not enough clear views. Walk more slowly on the next scan."
     } else if lastPose == nil {
-      instruction = "Keep arms slightly away from the body."
+      instruction = "Slow down and keep them centered."
     } else if !poseUsable {
       instruction = "Hold there."
     } else {
-      instruction = direction == nil ? "Turn slowly." : "Keep going."
+      instruction = direction == nil ? "Walk around them slowly. They stay still." : "Keep walking around them slowly."
     }
     return BodyCaptureTurnFeedback(completedViews: views, missingAngles: targets, instruction: instruction, captureComplete: false)
   }
@@ -272,7 +248,7 @@ struct BodyCaptureTurn {
       let shift = BodyCaptureCoverage.signed(pose.yaw - run.anchor)
       run.minimum = min(run.minimum, shift)
       run.maximum = max(run.maximum, shift)
-      if run.maximum - run.minimum <= Self.reacquisitionWindow + Self.tolerance {
+      if run.maximum - run.minimum <= Self.maximumJump + Self.tolerance {
         run.count += 1
         if run.count >= 3 {
           accept(pose, delta: delta, elapsed: pose.time - run.last.time)

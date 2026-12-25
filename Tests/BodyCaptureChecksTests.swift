@@ -9,16 +9,16 @@ import XCTest
 @testable import FitCheck
 
 final class BodyCaptureChecksTests: XCTestCase {
-  func testCalibrationNeedsStableSecondAndResetAcceptsNewScan() {
+  func testCalibrationIsReadyAfterThreeBrieflyStableFramesAndCanRestart() {
     var calibration = BodyCaptureCalibration()
-    for step in 0..<4 {
-      XCTAssertLessThan(calibration.update(observation(at: Double(step) * 0.25), now: Double(step) * 0.25), 1)
+    for time in [0.0, 0.2] {
+      XCTAssertLessThan(calibration.update(observation(at: time), now: time), 1)
     }
-    XCTAssertEqual(calibration.update(observation(at: 1), now: 1), 1)
-    XCTAssertFalse(calibration.ready(now: 0.9))
-    XCTAssertFalse(calibration.ready(now: 1.61))
-    XCTAssertNil(calibration.lockBaseline(now: 1.61))
-    let first = calibration.lockBaseline(now: 1.1)
+    XCTAssertEqual(calibration.update(observation(at: 0.4), now: 0.4), 1)
+    XCTAssertFalse(calibration.ready(now: 0.3))
+    XCTAssertFalse(calibration.ready(now: 1.01))
+    XCTAssertNil(calibration.lockBaseline(now: 1.01))
+    let first = calibration.lockBaseline(now: 0.5)
     XCTAssertEqual(first?.radius, 1)
     XCTAssertEqual(first?.targetWorld, SIMD3<Float>(0, 0, 0))
 
@@ -43,7 +43,7 @@ final class BodyCaptureChecksTests: XCTestCase {
     calibration.reset()
     for step in 0..<4 {
       let at = Double(step) * 0.25
-      calibration.update(observation(at: at, fullBody: false), now: at)
+      calibration.update(observation(at: at, frontFacing: false), now: at)
     }
     XCTAssertNil(calibration.lockBaseline(now: 0.75))
 
@@ -199,11 +199,10 @@ final class BodyCaptureChecksTests: XCTestCase {
   }
 
   private func observation(at time: TimeInterval, meters: Double = 1, center: SIMD3<Float> = .zero,
-                           fullBody: Bool = true) -> BodyCaptureCalibrationObservation {
+                           frontFacing: Bool = true) -> BodyCaptureCalibrationObservation {
     BodyCaptureCalibrationObservation(observedAt: time, meters: meters, targetWorld: center,
-                                      cameraTransform: matrix_identity_float4x4, referenceAxis: SIMD3<Float>(1, 0, 0),
-                                      up: SIMD3<Float>(0, 1, 0), roll: 0,
-                                      bounds: CGRect(x: 0.3, y: 0.1, width: 0.4, height: 0.8),
-                                      fullBody: fullBody, frontFacing: true, trackingNormal: true, stationary: true)
+                                      cameraTransform: matrix_identity_float4x4, roll: 0,
+                                      bounds: CGRect(x: 0.46, y: 0.18, width: 0.10, height: 0.58),
+                                      frontFacing: frontFacing, trackingNormal: true, stationary: true)
   }
 }

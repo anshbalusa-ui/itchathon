@@ -36,7 +36,7 @@ The helper builds unsigned Debug using `Project.json`, rejects Release/device/ol
 ## Screens
 
 - **Body:** a gesture-only viewer. Drag to orbit and pinch to zoom. A saved scan takes priority over the manual measurement model.
-- **Scan:** calibrate with a steady full-body view, tap Start scan, then keep the phone stationary while the person turns. Measured coverage unlocks reconstruction; missing views can be captured without another full turn.
+- **Scan:** frame the whole person from the front, hold briefly, and tap **Start scan**. The person stays still while the helper walks around with the iPhone. Measured coverage unlocks reconstruction; the app can ask for specific missing views.
 - **Closet:** scan a flat shirt with its collar at the top and both sleeves visible; review its image and depth-backed dimensions, then save or retake. Imported photographs remain photo-only.
 - **Try on:** open a saved shirt's detail page and choose **Try on**. A saved textured avatar and a metric shirt scan are required. Rotate/inspect front and back, reset the camera, or hide/show the actual garment mesh. Missing prerequisites offer scan/retake recovery rather than a successful bare-avatar preview.
 - **Measurements:** on the example/manual **Body** screen, choose **Measurements** to enter height, chest, waist, hips, and shoulder width in centimeters or inches. The existing preview updates while editing; Cancel discards the draft, and Save updates the separate manual model and History. This illustration does not create a captured scan or authorize saved-scan try-on; captured geometry retains its own height calibration.
@@ -48,13 +48,15 @@ Measurements and history use the separate `on-you.measurements.v1` local storage
 
 ## Body scans
 
-On supported LiDAR iPhones, a helper frames the whole person and holds iPhone steady. Tap **Start scan** when enabled, keep iPhone in the same spot, and ask the person to turn slowly with arms slightly out. The app tracks usable front, side, back, and other-side views. If a view is missing, it asks for that view instead of another full turn.
+On a supported LiDAR iPhone, start in front with the person’s head and feet in frame. Ask them to stay in one place with their arms slightly out. Hold the phone upright briefly, tap **Start scan**, then walk slowly around them in either direction and back to the front. Keep the whole person in view. Follow the missing-view marker if the app asks for another angle.
 
 Find **Scan help** in the system toolbar’s options menu. The dark viewfinder keeps its size as instructions change, and **Start scan** stays outside scrolling guidance at larger text sizes. A smooth body guide fades into curved framing marks during capture. An AR halo is locked around the calibrated person: its yellow segments represent saved angular views, and a white marker identifies a missing angle. These are custom SceneKit guides in the existing ARKit session, not Apple’s moving-camera Object Capture workflow. Invalid, stale, and paused tracking hides the spatial guide. Reduce Motion disables decorative transitions. In review, **Retake** and **Use this scan** stay in the bottom safe area, with accessible rotation, zoom, and reset actions on the actual scan.
 
-One ARKit session supplies the preview and matching RGB and LiDAR frames. Vision estimates the person's turning angle and masks the background. `PhotogrammetrySession` reads matched photos, person masks, and confidence-filtered depth lazily. It reconstructs a textured USDZ on iPhone.
+One ARKit session supplies the preview and matching RGB and LiDAR frames. Coverage follows the camera’s position around the locked subject, not the subject’s rotation. Vision masks the background and checks the frontal views. `PhotogrammetrySession` reads the matching photos, person masks, and confidence-filtered depth and reconstructs a textured USDZ on iPhone.
 
 Reconstruction requires at least 60 distinct-angle images, 32 of 36 angular sectors, no gap over 20 degrees, and three confidently framed front-region photos. These gates are checked again against the reconstructed camera poses of aligned, non-rejected inputs. Missing textures, invalid dimensions or a height scale correction outside 0.9–1.1 reject the result. Drag and pinch the actual textured result to inspect it. **Use this scan** replaces the saved avatar; **Retake** or closing keeps the previous one.
+
+See the [stationary-subject iPhone test checklist](Docs/ONYOU_STATIONARY_SUBJECT_SCAN.md). Simulator coverage does not establish real LiDAR capture or reconstruction success.
 
 Body and shirt capture share graded Core Haptics and a red edge vignette. **Scan options → Guidance haptics** controls vibration and completion feedback. Distance warnings begin outside ±18% of the calibrated target and recover inside ±12%; aiming and roll use 12°/8° margins. Safe, paused, stale, backgrounded or disabled guidance stops vibration. Shirt capture calibrates its own fixed distance, tracks the stationary flat shirt through live camera poses, and encodes the cutout only after three measurements agree.
 

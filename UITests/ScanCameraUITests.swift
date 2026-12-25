@@ -27,6 +27,8 @@ final class ScanCameraUITests: XCTestCase {
     app.buttons["Scan help"].tap()
     let done = app.buttons["Done"]
     XCTAssertTrue(done.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Walk around them"].exists)
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Keep the person still. Walk slowly")).firstMatch.exists)
     let help = XCTAttachment(screenshot: app.screenshot())
     help.name = "helper-led-scan-help"
     help.lifetime = .keepAlways

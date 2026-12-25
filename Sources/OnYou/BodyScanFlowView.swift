@@ -103,7 +103,7 @@ struct BodyScanFlowView: View {
       Spacer()
       ProgressView().controlSize(.large)
       Text("Getting the camera ready").font(.title2.weight(.semibold))
-      Text("Ask a helper to hold iPhone and keep the space around you clear.")
+      Text("Stand still with your arms slightly out. Clear a path for your helper to walk around you.")
         .foregroundStyle(.secondary).multilineTextAlignment(.center)
       Spacer()
     }

@@ -211,12 +211,11 @@ struct BodyScanCameraView<Camera: View>: View {
       List {
         Section("Frame") {
           Text("Ask a helper to hold iPhone. Fit the whole person inside the camera view, from head to toe.")
-          Text("Hold iPhone steady. When Start scan is enabled, tap it to lock this viewpoint.")
+          Text("Start in front. Ask them to stay still with arms slightly out. Hold briefly, then tap Start scan.")
         }
-        Section("Turn") {
-          Text("Keep iPhone in the same spot. Ask the person to turn slowly with arms slightly away from the body.")
-          Text("The ring fills as clear views are saved. The white marker points to a missing angle; follow the instruction to fill that gap.")
-          Text("Relay the on-screen instruction. If a view is missing, follow the highlighted view. Other views are kept.")
+        Section("Walk around them") {
+          Text("Keep the person still. Walk slowly around them in either direction, keeping their head and feet in view. Return to the front.")
+          Text("The ring fills as clear views are saved. Follow the white marker to fill missing angles. Other views are kept.")
         }
         Section("Review") {
           Text("Wait for the scan check to finish before handing the phone back. Review the scan before choosing whether to use it.")

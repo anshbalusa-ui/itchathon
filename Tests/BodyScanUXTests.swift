@@ -144,10 +144,13 @@ final class BodyScanUXTests: XCTestCase {
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
       context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
     }
-    let goldPixels = stride(from: 0, to: pixels.count, by: 4).filter {
-      Int(pixels[$0]) > 210 && Int(pixels[$0 + 1]) > 170 &&
-        Int(pixels[$0]) > Int(pixels[$0 + 2]) + 45 && Int(pixels[$0 + 1]) > Int(pixels[$0 + 2]) + 35
-    }.count
+    var goldPixels = 0
+    for offset in stride(from: 0, to: pixels.count, by: 4) {
+      let red = Int(pixels[offset])
+      let green = Int(pixels[offset + 1])
+      let blue = Int(pixels[offset + 2])
+      if red > 210, green > 170, red - blue > 45, green - blue > 35 { goldPixels += 1 }
+    }
     XCTAssertGreaterThan(goldPixels, 100, "The actual scene must render the confirmed coverage dial.")
     let root = NavigationStack {
       BodyScanCameraView(status: .init(mode: .capturing, completedViews: [.front, .firstSide],

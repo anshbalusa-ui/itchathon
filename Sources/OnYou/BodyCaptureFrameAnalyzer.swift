@@ -5,7 +5,7 @@ import simd
 import Vision
 
 enum BodyCaptureFrameIssue: Equatable, Sendable {
-  case missingPerson, multiplePeople, pose, depth
+  case missingPerson, multiplePeople, depth
 }
 
 struct BodyCaptureFrameAssessment {
@@ -15,12 +15,8 @@ struct BodyCaptureFrameAssessment {
   var clipped = false
   var meters: Double?
   var torsoUV: CGPoint?
-  var shoulderAxis: SIMD3<Float>?
-  var hipAxis: SIMD3<Float>?
-  var up: SIMD3<Float>?
   var frontFacing = false
   var fullBody = false
-  var armsApart = false
   var mask: CVPixelBuffer?
   var issue: BodyCaptureFrameIssue?
   var sourcePersonWidth: Double = 0
@@ -29,9 +25,8 @@ struct BodyCaptureFrameAssessment {
 /// Owns Vision requests and their buffers on the serial capture queue.
 final class BodyCaptureFrameAnalyzer {
   private let pose2D = VNDetectHumanBodyPoseRequest()
-  private let pose3D = VNDetectHumanBodyPose3DRequest()
   private let segmentation = VNGeneratePersonSegmentationRequest()
-  private lazy var requests: [VNRequest] = [pose2D, pose3D, segmentation]
+  private lazy var requests: [VNRequest] = [pose2D, segmentation]
   private var format: CMVideoFormatDescription?
 
   init() {
@@ -52,13 +47,12 @@ final class BodyCaptureFrameAnalyzer {
 
     var result = BodyCaptureFrameAssessment(timestamp: frame.timestamp, observedAt: now)
     let count2D = pose2D.results?.count ?? 0
-    let count3D = pose3D.results?.count ?? 0
-    guard count2D < 2, count3D < 2 else {
+    guard count2D < 2 else {
       result.issue = .multiplePeople
       return result
     }
     guard let mask = segmentation.results?.first?.pixelBuffer else {
-      result.issue = count2D == 0 && count3D == 0 ? .missingPerson : .pose
+      result.issue = .missingPerson
       return result
     }
     return try Self.withPlane(mask, format: kCVPixelFormatType_OneComponent8, bytes: 1, invalid: .invalidMask) { plane in
@@ -74,16 +68,17 @@ final class BodyCaptureFrameAnalyzer {
         point.confidence >= 0.4 && Self.inImage(point.location) ? point.location : nil
       } ?? [:]
       result.fullBody = BodyCaptureEvidence.fullyVisible(points)
+      result.frontFacing = BodyCaptureEvidence.facesCamera(points)
       if let leftShoulder = points[.leftShoulder], let rightShoulder = points[.rightShoulder],
          let leftHip = points[.leftHip], let rightHip = points[.rightHip] {
         let center = CGPoint(x: (leftShoulder.x + rightShoulder.x + leftHip.x + rightHip.x) / 4,
                              y: (leftShoulder.y + rightShoulder.y + leftHip.y + rightHip.y) / 4)
         result.torsoUV = Self.nativeUV(center)
+      } else {
+        // The far shoulder/hip often disappears in profile. The mask is already
+        // upright with a top-left origin; sample only confidence-filtered person depth.
+        result.torsoUV = CGPoint(x: box.minY + box.height * 0.35, y: 1 - box.midX)
       }
-      if let observation = pose3D.results?.first {
-        try Self.assessPose(observation, points: points, result: &result)
-      }
-      let hasPose = result.shoulderAxis != nil && result.hipAxis != nil && result.up != nil && result.torsoUV != nil
       var depthValid = false
       if let sceneDepth = frame.sceneDepth, let confidence = sceneDepth.confidenceMap {
         let depth = try Self.measureDepth(sceneDepth.depthMap, confidence: confidence, mask: plane,
@@ -91,9 +86,7 @@ final class BodyCaptureFrameAnalyzer {
         depthValid = depth.valid
         result.meters = depth.meters
       }
-      if !hasPose {
-        result.issue = .pose
-      } else if !depthValid || result.meters == nil {
+      if !depthValid || result.meters == nil {
         result.issue = .depth
       }
       return result
@@ -117,70 +110,7 @@ final class BodyCaptureFrameAnalyzer {
     return sample
   }
 
-  private typealias Points = [VNHumanBodyPoseObservation.JointName: CGPoint]
-
-  private static func assessPose(_ observation: VNHumanBodyPose3DObservation, points: Points,
-                                 result: inout BodyCaptureFrameAssessment) throws {
-    let available = observation.availableJointNames
-    func joint(_ name: VNHumanBodyPose3DObservation.JointName) throws -> SIMD3<Float>? {
-      guard available.contains(name), let position = try availablePoint({ try observation.cameraRelativePosition(name) }) else { return nil }
-      let p = position.columns.3
-      let value = SIMD3(p.x, p.y, p.z)
-      return finite(value) ? value : nil
-    }
-    if result.torsoUV == nil, available.contains(.spine),
-       let point = try availablePoint({ try observation.pointInImage(.spine).location }), inImage(point) {
-      result.torsoUV = nativeUV(point)
-    }
-    guard let ls = try joint(.leftShoulder), let rs = try joint(.rightShoulder),
-          let lh = try joint(.leftHip), let rh = try joint(.rightHip) else { return }
-    let shoulder = rs - ls, hip = rh - lh
-    let up = (ls + rs - lh - rh) / 2
-    guard let vertical = unit(up), let shoulderUnit = unit(shoulder), let hipUnit = unit(hip),
-          let right = unit(shoulder - simd_dot(shoulder, vertical) * vertical) else { return }
-    result.shoulderAxis = shoulder
-    result.hipAxis = hip
-    result.up = up
-
-    if let nose = points[.nose], let leftEye = points[.leftEye], let rightEye = points[.rightEye],
-       rightEye.x < nose.x, nose.x < leftEye.x,
-       let view = unit(ls + rs + lh + rh) {
-      result.frontFacing = abs(simd_dot(shoulderUnit, view)) <= 0.42 && abs(simd_dot(hipUnit, view)) <= 0.42
-    }
-
-    // At profile the far arm may be hidden in 2D; corroborate at least one arm and test both in body space.
-    let armVisible = (points[.leftElbow] != nil && points[.leftWrist] != nil) ||
-                     (points[.rightElbow] != nil && points[.rightWrist] != nil)
-    guard armVisible, let le = try joint(.leftElbow), let lw = try joint(.leftWrist),
-          let re = try joint(.rightElbow), let rw = try joint(.rightWrist) else { return }
-    let shoulderWidth = simd_length(shoulder)
-    let height = simd_length(up)
-    func separated(shoulder: SIMD3<Float>, hip: SIMD3<Float>, elbow: SIMD3<Float>, wrist: SIMD3<Float>, sign: Float) -> Bool {
-      func clearance(_ joint: SIMD3<Float>) -> Float {
-        let level = min(1, max(0, simd_dot(shoulder - joint, vertical) / height))
-        let side = shoulder + level * (hip - shoulder)
-        return sign * simd_dot(joint - side, right)
-      }
-      return simd_length(elbow - shoulder) >= shoulderWidth * 0.15 && simd_length(wrist - elbow) >= shoulderWidth * 0.15 &&
-        clearance(elbow) >= shoulderWidth * 0.08 && clearance(wrist) >= shoulderWidth * 0.12
-    }
-    result.armsApart = separated(shoulder: ls, hip: lh, elbow: le, wrist: lw, sign: -1) &&
-                       separated(shoulder: rs, hip: rh, elbow: re, wrist: rw, sign: 1)
-  }
-
-  private static func availablePoint<T>(_ read: () throws -> T) throws -> T? {
-    do { return try read() }
-    catch let error as NSError where error.domain == VNErrorDomain && error.code == VNErrorCode.dataUnavailable.rawValue {
-      return nil
-    }
-  }
-
   private static func finite(_ value: SIMD3<Float>) -> Bool { value.x.isFinite && value.y.isFinite && value.z.isFinite }
-
-  private static func unit(_ value: SIMD3<Float>) -> SIMD3<Float>? {
-    let length = simd_length(value)
-    return length.isFinite && length > 1e-5 ? value / length : nil
-  }
 
   private static func inImage(_ point: CGPoint) -> Bool { (0...1).contains(point.x) && (0...1).contains(point.y) }
 

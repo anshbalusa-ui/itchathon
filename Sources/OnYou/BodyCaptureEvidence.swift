@@ -2,6 +2,13 @@ import CoreGraphics
 import Vision
 
 enum BodyCaptureEvidence {
+  // Vision reports anatomical left/right, not screen left/right. A frontal
+  // landmark and the shoulder order distinguish the start view from the back.
+  static func facesCamera(_ points: [VNHumanBodyPoseObservation.JointName: CGPoint]) -> Bool {
+    guard let left = points[.leftShoulder], let right = points[.rightShoulder],
+          let face = points[.nose] ?? points[.leftEye] ?? points[.rightEye] else { return false }
+    return right.x < face.x && face.x < left.x && face.y > max(left.y, right.y)
+  }
 
   static func fullyVisible(_ points: [VNHumanBodyPoseObservation.JointName: CGPoint]) -> Bool {
     let body: [VNHumanBodyPoseObservation.JointName] = [.leftShoulder, .rightShoulder, .leftHip, .rightHip, .leftAnkle, .rightAnkle]

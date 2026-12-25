@@ -10,7 +10,7 @@ struct BodyScanCameraStatus: Equatable {
   var completedViews: Set<BodyCaptureView> = []
   var missingAngles: [Double] = []
   var direction = 1
-  var instruction = "Fit the person from head to toe."
+  var instruction = "Start in front. Keep them still and frame head to toe."
 
   func canStart(now: TimeInterval) -> Bool {
     guard mode == .framing, calibrated, !pendingStart, let observedAt else { return false }
