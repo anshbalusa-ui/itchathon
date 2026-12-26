@@ -24,6 +24,96 @@ final class BodyCaptureTurnTests: XCTestCase {
     }
   }
 
+  func testIrregularOrbitRecoversAfterTrackingGapsInBothDirections() {
+    let baseline = orbitBaseline()
+    for direction in [-1, 1] {
+      var turn = BodyCaptureTurn()
+      var coverage = BodyCaptureCoverage()
+      var time = 1.0
+      var previousProgress = 0.0
+      let path = Array(stride(from: 0, through: 360, by: 5)) +
+        Array(stride(from: 357, through: 2, by: -5))
+      for (index, angle) in path.enumerated() {
+        time += index.isMultiple(of: 3) ? 0.22 : 0.40
+        let signedAngle = Float(radians(angle * direction))
+        let radius: Float = 1.35 + 1.2 * abs(sin(signedAngle * 0.72))
+        let position = baseline.targetWorld +
+          SIMD3(radius * sin(signedAngle), 0.3 * cos(2 * signedAngle), radius * cos(signedAngle))
+        let trackingLost = [17, 18, 47].contains(index)
+        let result = observe(&turn, &coverage, yaw: trackingLost ? nil : baseline.azimuth(from: position),
+                             at: time, usable: !trackingLost, fullBody: angle <= 15)
+        XCTAssertGreaterThanOrEqual(result.evidenceProgress, previousProgress)
+        previousProgress = result.evidenceProgress
+        if result.captureComplete { break }
+      }
+      XCTAssertEqual(previousProgress, 1, accuracy: 1e-6)
+      XCTAssertTrue(coverage.hasCoverage())
+      XCTAssertEqual(turn.direction, direction)
+    }
+  }
+
+  func testVisitedCircuitDoesNotFinishWithoutDenseEvidenceAndDoesNotRequireReturningToFront() {
+    var turn = BodyCaptureTurn()
+    var coverage = BodyCaptureCoverage()
+    var result = turn.feedback(coverage: coverage)
+    for angle in stride(from: 0, through: 360, by: 5) {
+      result = observe(&turn, &coverage, yaw: radians(angle), at: 1 + Double(angle) / 10,
+                       usable: angle.isMultiple(of: 10), fullBody: angle <= 20)
+    }
+    XCTAssertFalse(result.captureComplete)
+    XCTAssertLessThan(result.evidenceProgress, 1)
+    XCTAssertEqual(coverage.evidence.photos, 36)
+    XCTAssertFalse(result.missingAngles.isEmpty)
+
+    turn.resetObservation()
+    let time = 38.0
+    for (index, angle) in stride(from: 95, through: 325, by: 10).enumerated() {
+      XCTAssertTrue(coverage.record(sampleID: 100 + index, imageURL: imageURL(100 + index),
+                                    azimuth: radians(angle), fullBody: false))
+    }
+    result = turn.update(yaw: radians(232), observedAt: time, now: time, usable: false, coverage: coverage)
+    XCTAssertTrue(result.captureComplete)
+    XCTAssertEqual(result.evidenceProgress, 1)
+  }
+
+  func testStrongerOverlappingFrameReplacesWithoutLosingCoverageOrFullBodyEvidence() {
+    var coverage = BodyCaptureCoverage()
+    for (index, angle) in [42, 52, 62].enumerated() {
+      XCTAssertTrue(coverage.record(sampleID: index, imageURL: imageURL(index), azimuth: radians(angle),
+                                    fullBody: index == 1, quality: 0.5))
+    }
+    let before = coverage.evidence
+    let oldAngle = radians(52)
+    XCTAssertNil(coverage.selection(azimuth: oldAngle, fullBody: false, quality: 1))
+    XCTAssertNil(coverage.selection(azimuth: oldAngle, fullBody: true, quality: 0.51))
+    XCTAssertNil(coverage.selection(azimuth: 49.5 * .pi / 180, fullBody: true, quality: 1))
+    let bestAngle = radians(53)
+    let selection = coverage.selection(azimuth: bestAngle, fullBody: true, quality: 0.8)
+    XCTAssertEqual(selection, .replace(sampleID: 1))
+    XCTAssertTrue(coverage.record(sampleID: 3, imageURL: imageURL(3), azimuth: bestAngle,
+                                  fullBody: true, quality: 0.8, selection: .replace(sampleID: 1)))
+    XCTAssertEqual(Set(coverage.viewpoints.map(\.sampleID)), [0, 2, 3])
+    XCTAssertEqual(coverage.evidence.photos, before.photos)
+    XCTAssertEqual(coverage.evidence.bins, before.bins)
+    XCTAssertEqual(coverage.evidence.fullBodyPhotos, before.fullBodyPhotos)
+    XCTAssertFalse(coverage.hasCoverage())
+  }
+
+  func testGuidanceIgnoresBriefFramingAndTrackingFluctuations() {
+    var cue = BodyCaptureCue()
+    let walk = "Keep walking slowly around them."
+    let frame = "Fit the person from head to toe."
+    let track = "Pause while the camera finds its position."
+    XCTAssertEqual(cue.update(walk, now: 1), walk)
+    XCTAssertEqual(cue.update(frame, now: 1.2), walk)
+    XCTAssertEqual(cue.update(track, now: 1.4), walk)
+    XCTAssertEqual(cue.update(walk, now: 1.6), walk)
+    XCTAssertEqual(cue.update(frame, now: 1.8), walk)
+    XCTAssertEqual(cue.update(frame, now: 2.2), walk)
+    XCTAssertEqual(cue.update(frame, now: 2.4), frame)
+    XCTAssertEqual(cue.update("Checking your scan…", now: 2.5, immediate: true), "Checking your scan…")
+  }
+
   func testStandingAtFrontCannotFillCoverageByChangingHeightOrDistance() {
     let baseline = orbitBaseline()
     var turn = BodyCaptureTurn()
@@ -70,7 +160,7 @@ final class BodyCaptureTurnTests: XCTestCase {
       XCTAssertTrue(result.captureComplete)
       XCTAssertTrue(initialViews.isSubset(of: result.completedViews))
       XCTAssertTrue(initialIDs.isSubset(of: Set(coverage.viewpoints.map(\.sampleID))))
-      XCTAssertEqual(coverage.viewpoints.count - initialIDs.count, 2)
+      XCTAssertEqual(coverage.viewpoints.count - initialIDs.count, 3)
     }
 
     var coverage = BodyCaptureCoverage()
@@ -107,7 +197,7 @@ final class BodyCaptureTurnTests: XCTestCase {
     XCTAssertNil(turn.admissibleYaw)
     _ = observe(&turn, &coverage, yaw: radians(10), at: 1.6)
 
-    for (angle, observed, now) in [(190, 1.9, 1.9), (15, 2.0, 2.7), (15, 2.4, 2.3), (10, 1.6, 2.0)] {
+    for (angle, observed, now) in [(190, 1.9, 1.9), (15, 2.0, 2.95), (15, 2.4, 2.3), (10, 1.6, 2.0)] {
       _ = turn.update(yaw: radians(angle), observedAt: observed, now: now, usable: true, coverage: coverage)
       XCTAssertNil(turn.admissibleYaw)
       XCTAssertNil(turn.yawRate)
@@ -123,7 +213,7 @@ final class BodyCaptureTurnTests: XCTestCase {
     XCTAssertEqual(tryUnwrap(coverage.viewpoints.last?.azimuth), radians(64), accuracy: 1e-6)
     XCTAssertNil(turn.admissibleYaw)
 
-    _ = turn.update(yaw: radians(72), observedAt: 3.7, now: 3.7, usable: true, coverage: coverage)
+    _ = turn.update(yaw: radians(112), observedAt: 3.7, now: 3.7, usable: true, coverage: coverage)
     XCTAssertNil(turn.yawRate)
     XCTAssertNil(turn.admissibleYaw)
     XCTAssertFalse(coverage.hasCoverage())
@@ -204,7 +294,7 @@ final class BodyCaptureTurnTests: XCTestCase {
   private func observe(_ turn: inout BodyCaptureTurn, _ coverage: inout BodyCaptureCoverage,
                        yaw: Double?, at time: Double, usable: Bool = true, fullBody: Bool = false) -> BodyCaptureTurnFeedback {
     _ = turn.update(yaw: yaw, observedAt: time, now: time, usable: usable, coverage: coverage)
-    if let angle = turn.admissibleYaw {
+    if let angle = turn.admissibleYaw, coverage.canRecord(azimuth: angle) {
       let sampleID = coverage.viewpoints.count
       XCTAssertTrue(coverage.record(sampleID: sampleID, imageURL: imageURL(sampleID), azimuth: angle, fullBody: fullBody))
       turn.recorded(angle)

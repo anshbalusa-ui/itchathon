@@ -5,15 +5,15 @@ The walk-around interaction in `b1da2f2` used RealityKit’s `ObjectCaptureSessi
 ## Test on a LiDAR iPhone
 
 1. With the subject’s consent, clear a path around them and use even light. Open **On You Review → Body → Scan your body**. The subject stands still with arms slightly out. The helper holds the iPhone upright in front and frames head to toe. Confirm **Start scan** enables after a brief hold, and tapping it immediately gives walking instructions.
-2. Walk slowly all the way around while keeping head and feet in view. Check that the outline stays centered on the person and that the rings progress for actual changes of viewpoint, not just panning or stepping straight forward or back. Repeat in the opposite direction on a separate attempt.
+2. Walk slowly around while keeping head and feet in view. Follow a clear path rather than trying to stay at a fixed distance. Check that the guide stays centered and progress reflects saved views, not panning or walking straight toward the person. Repeat in the opposite direction on a separate attempt.
 3. Briefly step too close or let the subject leave the frame. Confirm guidance signals the problem without resetting previously saved views, and that returning to a clear view resumes progress. Skip a sector on one attempt to check whether the missing-view prompt leads back to it.
 4. Let capture finish. Inspect the real textured result from front, sides and back. Check that **Retake** and closing do not replace a previously accepted scan. Use **Use this scan**, relaunch, and confirm the same avatar reopens. Avoid sharing the scan itself without the subject’s consent.
 
-## Verification
+## What to look for
 
-- On the iOS 26.5 simulator, 27 focused unit tests and both UI tests passed. The checks covered brief calibration and stale rejection, both orbit directions, stationary-phone rejection, missing-view recovery, spatial guidance and review rendering, and reopening a saved synthetic avatar.
-- One simulator archive fixture returned no `PhotogrammetrySample`. The same test failed in the same way on the prior Discover build. The archive implementation was not changed.
-- The Apple Development-signed Debug build installed over **On You Review** and CoreDevice launched it on the paired iPhone 17 Pro. No uninstall or data reset was performed.
+- Capture should advance with clear photos at different walking distances, in either direction. It does not require a return to the starting position. A normal indoor scan should aim for 30–60 seconds of capture, excluding reconstruction.
+- A missed view should show which part of the person to capture and keep previously accepted coverage visible. If the spatial ring drops during a tracking pause, the screen progress remains available. Use the close button to discard a draft without changing your saved avatar.
+- On a Debug build, note the **Build** identifier on the scanner screen. `ScannerCapture` in the device console reports only aggregate rejection counts and coverage requirements; do not share scan images.
 
 ## What is still unverified
 

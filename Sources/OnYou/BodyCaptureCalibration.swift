@@ -11,18 +11,25 @@ struct BodyCaptureCalibrationObservation {
   var frontFacing: Bool
   var trackingNormal: Bool
   var stationary: Bool
+  var depthQuality: Double = 1
+  var sourcePersonHeight: Double = 300
+  var fullBody = true
+  var clipped = false
+
+  static let maximumRoll = 30 * Double.pi / 180
 
   var isValid: Bool {
-    observedAt.isFinite && (0.2...3).contains(meters) &&
+    observedAt.isFinite && (0.2...5).contains(meters) &&
+      depthQuality.isFinite && (0.4...1).contains(depthQuality) &&
+      sourcePersonHeight.isFinite && sourcePersonHeight >= 240 && fullBody && !clipped &&
       simd_length_squared(targetWorld).isFinite &&
       simd_length_squared(cameraTransform.columns.0).isFinite &&
       simd_length_squared(cameraTransform.columns.1).isFinite &&
       simd_length_squared(cameraTransform.columns.2).isFinite &&
       simd_length_squared(cameraTransform.columns.3).isFinite &&
-      abs(roll) <= 12 * .pi / 180 &&
-      bounds.minX >= 0.02 && bounds.minY >= 0.02 && bounds.maxX <= 0.98 && bounds.maxY <= 0.98 &&
-      bounds.width > 0 && bounds.height >= 0.45 &&
-      abs(bounds.midX - 0.5) <= 0.14 && abs(bounds.midY - 0.5) <= 0.14 &&
+      abs(roll) <= Self.maximumRoll &&
+      bounds.minX >= 0.01 && bounds.minY >= 0.01 && bounds.maxX <= 0.99 && bounds.maxY <= 0.99 &&
+      bounds.width > 0 && bounds.height > 0 &&
       frontFacing && trackingNormal && stationary
   }
 }
@@ -50,19 +57,24 @@ struct BodyCaptureCalibration {
   private var previous: BodyCaptureCalibrationObservation?
   private var stableFrames = 0
   private var latest: BodyCaptureCalibrationObservation?
+  private var usedBadObservationGrace = false
 
   @discardableResult
   mutating func update(_ observation: BodyCaptureCalibrationObservation?, now: TimeInterval) -> Double {
     guard baseline == nil, now.isFinite, let observation, observation.isValid,
           observation.observedAt <= now, now - observation.observedAt <= 0.6 else {
-      resetProgress()
+      guard baseline == nil, !usedBadObservationGrace, progress > 0 else {
+        resetProgress()
+        return progress
+      }
+      usedBadObservationGrace = true
+      latest = nil
       return progress
     }
     if let previous {
       let elapsed = observation.observedAt - previous.observedAt
       let movement = simd_distance(observation.targetWorld, previous.targetWorld)
       guard elapsed > 0, elapsed <= 0.6, movement <= 0.12,
-            abs(observation.meters - previous.meters) <= 0.12,
             simd_length(observation.cameraTransform.columns.3 - previous.cameraTransform.columns.3) <= 0.10 else {
         resetProgress()
         return progress
@@ -74,6 +86,7 @@ struct BodyCaptureCalibration {
     previous = observation
     latest = observation
     stableFrames += 1
+    usedBadObservationGrace = false
     let elapsed = observation.observedAt - (startTime ?? observation.observedAt)
     progress = min(1, elapsed / 0.35, Double(stableFrames) / 3)
     return progress
@@ -103,5 +116,6 @@ struct BodyCaptureCalibration {
     previous = nil
     latest = nil
     stableFrames = 0
+    usedBadObservationGrace = false
   }
 }

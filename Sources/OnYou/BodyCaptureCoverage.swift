@@ -6,6 +6,7 @@ struct BodyCaptureViewpoint {
   let imageURL: URL
   let azimuth: Double
   let fullBody: Bool
+  let quality: Double
 }
 
 struct BodyCaptureReconstructedPose {
@@ -20,8 +21,13 @@ enum BodyCaptureAlignment {
 }
 
 struct BodyCaptureCoverage {
-  static let minimumPhotos = 60
-  static let minimumFullBodyPhotos = 3
+  enum Selection: Equatable {
+    case append
+    case replace(sampleID: Int)
+  }
+
+  static let minimumPhotos = AvatarScanInput.minimumImages
+  static let minimumFullBodyPhotos = AvatarScanInput.minimumFullBodyViews
   static let minimumBins = 32
   static let maximumGap = 20 * Double.pi / 180
   static let duplicateAngle = 3 * Double.pi / 180
@@ -34,16 +40,51 @@ struct BodyCaptureCoverage {
   private var imageURLs = Set<URL>()
 
   @discardableResult
-  mutating func record(sampleID: Int, imageURL: URL, azimuth: Double, fullBody: Bool) -> Bool {
-    guard sampleID >= 0, imageURL.isFileURL, azimuth.isFinite, !sampleIDs.contains(sampleID) else { return false }
+  mutating func record(sampleID: Int, imageURL: URL, azimuth: Double, fullBody: Bool,
+                       quality: Double = 0, selection: Selection = .append) -> Bool {
+    guard sampleID >= 0, imageURL.isFileURL, !sampleIDs.contains(sampleID),
+          self.selection(azimuth: azimuth, fullBody: fullBody, quality: quality) == selection else { return false }
     let file = imageURL.resolvingSymlinksInPath().standardizedFileURL
     guard !imageURLs.contains(file) else { return false }
-    let angle = Self.normalized(azimuth)
-    guard canRecord(normalizedAngle: angle) else { return false }
+    let viewpoint = BodyCaptureViewpoint(sampleID: sampleID, imageURL: file, azimuth: Self.normalized(azimuth),
+                                         fullBody: fullBody, quality: quality)
+    switch selection {
+    case .append:
+      viewpoints.append(viewpoint)
+    case .replace(let id):
+      guard let index = viewpoints.firstIndex(where: { $0.sampleID == id }) else { return false }
+      sampleIDs.remove(id)
+      imageURLs.remove(viewpoints[index].imageURL)
+      viewpoints[index] = viewpoint
+    }
     sampleIDs.insert(sampleID)
     imageURLs.insert(file)
-    viewpoints.append(BodyCaptureViewpoint(sampleID: sampleID, imageURL: file, azimuth: angle, fullBody: fullBody))
     return true
+  }
+
+  func selection(azimuth: Double, fullBody: Bool, quality: Double) -> Selection? {
+    guard azimuth.isFinite, quality.isFinite else { return nil }
+    let angle = Self.normalized(azimuth)
+    var overlap: BodyCaptureViewpoint?
+    for viewpoint in viewpoints where !Self.separated(angle, from: viewpoint.azimuth) {
+      guard overlap == nil else { return nil }
+      overlap = viewpoint
+    }
+    guard let old = overlap else { return .append }
+    guard Self.bin(old.azimuth) == Self.bin(angle), !old.fullBody || fullBody,
+          (fullBody && !old.fullBody) || quality >= old.quality + 0.08 else { return nil }
+
+    // Keep the original bin and don't create a new coverage gap or enlarge an existing one.
+    guard viewpoints.count > 1 else { return .replace(sampleID: old.sampleID) }
+    for direction in [-1.0, 1.0] {
+      var neighbor = Self.revolution
+      for viewpoint in viewpoints where viewpoint.sampleID != old.sampleID {
+        neighbor = min(neighbor, Self.normalized((viewpoint.azimuth - old.azimuth) * direction))
+      }
+      let newGap = neighbor - Self.signed(angle - old.azimuth) * direction
+      if newGap > max(neighbor, Self.maximumGap) + Self.angleTolerance { return nil }
+    }
+    return .replace(sampleID: old.sampleID)
   }
 
   func canRecord(azimuth: Double) -> Bool {
@@ -68,6 +109,33 @@ struct BodyCaptureCoverage {
     let fullBodyCount = selected.count(where: \.fullBody)
     guard fullBodyCount >= Self.minimumFullBodyPhotos else { return false }
     return Shape(angles: selected.map(\.azimuth), fullBodyCount: fullBodyCount).complete
+  }
+
+  struct Evidence {
+    let photos: Int
+    let fullBodyPhotos: Int
+    let bins: Int
+    let maximumGap: Double
+
+    var complete: Bool {
+      photos >= minimumPhotos && fullBodyPhotos >= minimumFullBodyPhotos && bins >= minimumBins &&
+        maximumGap <= BodyCaptureCoverage.maximumGap + angleTolerance
+    }
+
+    var progress: Double {
+      // Coverage and photo count can advance independently. The last part is
+      // reserved for closing gaps and meeting the full-body requirement.
+      let images = min(1, Double(photos) / Double(minimumPhotos))
+      let angles = min(1, Double(bins) / Double(minimumBins))
+      let fullBody = min(1, Double(fullBodyPhotos) / Double(minimumFullBodyPhotos))
+      return (images * 0.5 + angles * 0.4 + fullBody * 0.1) * 0.98
+    }
+  }
+
+  var evidence: Evidence {
+    let shape = Shape(angles: viewpoints.map(\.azimuth), fullBodyCount: viewpoints.count(where: \.fullBody))
+    return Evidence(photos: viewpoints.count, fullBodyPhotos: shape.fullBodyCount,
+                    bins: shape.bins.nonzeroBitCount, maximumGap: shape.maximumGap)
   }
 
   func missingAngles(sampleIDs selectedIDs: Set<Int>? = nil) -> [Double] {
@@ -278,8 +346,11 @@ struct BodyCaptureCoverage {
         }
       }
       if fullBodyCount < minimumFullBodyPhotos {
+        // A clearer frontal photo can also replace an occupied slot.
         let front = 15 * Double.pi / 180
+        let targetCount = targets.count
         request(0, within: -front...front)
+        if targets.count == targetCount { targets.append(0) }
       }
       return targets
     }

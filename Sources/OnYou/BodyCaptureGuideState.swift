@@ -14,13 +14,14 @@ struct BodyCaptureGuideState {
   var observedAt: TimeInterval
 
   static let segmentCount = BodyCaptureCoverage.binCount
+  static let maximumAge: TimeInterval = 1.0
 
   static func capturedBins(in coverage: BodyCaptureCoverage) -> Set<Int> {
     Set(coverage.viewpoints.map { BodyCaptureCoverage.bin($0.azimuth) })
   }
 
   func isFresh(now: TimeInterval) -> Bool {
-    now.isFinite && observedAt.isFinite && (0...0.6).contains(now - observedAt)
+    now.isFinite && observedAt.isFinite && (0...Self.maximumAge).contains(now - observedAt)
   }
 
   static func markerPosition(angle: Double) -> SIMD3<Float> {

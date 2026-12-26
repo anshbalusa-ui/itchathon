@@ -2,7 +2,6 @@ import SwiftUI
 
 struct BodyScanCameraView<Camera: View>: View {
   var status: BodyScanCameraStatus
-  var position = ScanPositionFeedback()
   var close: () -> Void
   var performAction: () -> Void
   var paused = false
@@ -67,7 +66,6 @@ struct BodyScanCameraView<Camera: View>: View {
               .allowsHitTesting(false)
             }
           }
-          .overlay { ScanWarningOverlay(position: position, active: isPortrait && guidanceActive) }
           .overlay(alignment: .bottom) {
             if isPortrait && !reduceTransparency {
               LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
@@ -123,12 +121,16 @@ struct BodyScanCameraView<Camera: View>: View {
             Text(guidance)
               .font(.headline)
               .fixedSize(horizontal: false, vertical: true)
-              .id(guidance)
-              .transition(.opacity)
               .accessibilityAddTraits(.isHeader)
               .accessibilityIdentifier("scan.camera.guidance")
           }
           .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: guidance)
+          #if DEBUG
+          Text("Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")")
+            .font(.caption2.monospaced())
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("scanner.build")
+          #endif
           if status.mode == .framing && isPortrait && !canStart && !status.pendingStart {
             ProgressView(value: status.calibrationProgress)
               .accessibilityLabel("Steady position calibration")
@@ -179,31 +181,45 @@ struct BodyScanCameraView<Camera: View>: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
       : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
     let needed = status.neededView
-    return layout {
-      ForEach(BodyCaptureView.allCases, id: \.rawValue) { view in
-        let targeted = view == needed
-        let captured = status.completedViews.contains(view) && !targeted
-        VStack(alignment: .leading, spacing: 4) {
-          Capsule()
-            .fill(targeted ? Color.clear : captured ? Color.accentColor : Color.secondary.opacity(0.18))
-            .overlay { if targeted { Capsule().strokeBorder(Color.primary, lineWidth: 1.5) } }
-            .frame(height: 4)
-          HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if captured { Image(systemName: "checkmark").font(.caption2.weight(.bold)) }
-            Text(view.title)
-              .font(.caption.weight(captured || targeted ? .semibold : .regular))
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          .foregroundStyle(.primary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    let progress = status.evidenceProgress
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        ProgressView(value: progress)
+          .tint(.accentColor)
+          .accessibilityLabel("Scan progress")
+          .accessibilityIdentifier("scan.evidence-progress")
+        Text(progress, format: .percent.precision(.fractionLength(0)))
+          .font(.caption.monospacedDigit())
+          .accessibilityHidden(true)
       }
+      layout {
+        ForEach(BodyCaptureView.allCases, id: \.rawValue) { view in
+          let targeted = view == needed
+          let captured = status.completedViews.contains(view)
+          VStack(alignment: .leading, spacing: 4) {
+            Capsule()
+              .fill(captured ? Color.accentColor : Color.secondary.opacity(0.18))
+              .overlay { if targeted { Capsule().strokeBorder(Color.primary, lineWidth: 1.5) } }
+              .frame(height: 4)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+              if captured && status.mode == .finishing {
+                Image(systemName: "checkmark").font(.caption2.weight(.bold))
+              }
+              Text(view.title)
+                .font(.caption.weight(captured || targeted ? .semibold : .regular))
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(.primary)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Captured views")
+      .accessibilityValue(status.viewsAccessibilityValue)
+      .accessibilityIdentifier("scan.views")
+      .animation(reduceMotion ? nil : .smooth, value: status.completedViews)
     }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Captured views")
-    .accessibilityValue(status.viewsAccessibilityValue)
-    .accessibilityIdentifier("scan.views")
-    .animation(reduceMotion ? nil : .smooth, value: status.completedViews)
   }
 
   private var help: some View {
@@ -214,8 +230,8 @@ struct BodyScanCameraView<Camera: View>: View {
           Text("Start in front. Ask them to stay still with arms slightly out. Hold briefly, then tap Start scan.")
         }
         Section("Walk around them") {
-          Text("Keep the person still. Walk slowly around them in either direction, keeping their head and feet in view. Return to the front.")
-          Text("The ring fills as clear views are saved. Follow the white marker to fill missing angles. Other views are kept.")
+          Text("Keep the person still. Walk slowly around them in either direction, keeping their head and feet in view.")
+          Text("The ring fills as clear views are saved. Follow the instruction to fill missing angles. Other views are kept.")
         }
         Section("Review") {
           Text("Wait for the scan check to finish before handing the phone back. Review the scan before choosing whether to use it.")

@@ -13,6 +13,30 @@ struct BodyScanFlowView: View {
   @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
+    scan
+      .alert("Discard this scan?", isPresented: $confirmingDiscard) {
+        Button("Discard scan", role: .destructive) { model.cancel(); dismiss() }
+        Button("Keep scanning", role: .cancel) {}
+      } message: {
+        Text("This capture will be removed. Your saved avatar will stay as it is.")
+      }
+      .confirmationDialog("Retake this scan?", isPresented: $confirmingRetake, titleVisibility: .visible) {
+        Button("Retake", role: .destructive, action: restartCapture)
+      } message: {
+        Text("This capture will be removed. Your saved avatar stays as it is.")
+      }
+      .alert("Avatar couldn’t be saved", isPresented: saveErrorPresented) {
+        Button("OK", role: .cancel) { model.clearSaveError() }
+      } message: {
+        Text(model.saveError ?? "")
+      }
+  }
+
+  private var saveErrorPresented: Binding<Bool> {
+    Binding(get: { model.saveError != nil }, set: { if !$0 { model.clearSaveError() } })
+  }
+
+  private var scan: some View {
     NavigationStack {
       Group {
         if !BodyCaptureModel.isSupported {
@@ -65,20 +89,6 @@ struct BodyScanFlowView: View {
       if let previousIdleTimerSetting { UIApplication.shared.isIdleTimerDisabled = previousIdleTimerSetting }
       previousIdleTimerSetting = nil
     }
-    .alert("Discard this scan?", isPresented: $confirmingDiscard) {
-      Button("Discard scan", role: .destructive) { model.cancel(); dismiss() }
-      Button("Keep scanning", role: .cancel) {}
-    } message: {
-      Text("This capture will be removed. Your saved avatar will stay as it is.")
-    }
-    .confirmationDialog("Retake this scan?", isPresented: $confirmingRetake, titleVisibility: .visible) {
-      Button("Retake", role: .destructive, action: restartCapture)
-    } message: {
-      Text("This capture will be removed. Your saved avatar stays as it is.")
-    }
-    .alert("Avatar couldn’t be saved", isPresented: Binding(get: { model.saveError != nil }, set: { if !$0 { model.clearSaveError() } })) {
-      Button("OK", role: .cancel) { model.clearSaveError() }
-    } message: { Text(model.saveError ?? "") }
   }
 
   private var title: String {
@@ -112,7 +122,7 @@ struct BodyScanFlowView: View {
 
   private func captureView(_ directory: URL) -> some View {
     let captureID = model.captureID
-    return BodyScanCameraView(status: model.cameraStatus, position: model.position,
+    return BodyScanCameraView(status: model.cameraStatus,
                              close: requestClose, performAction: model.performCameraAction,
                              paused: confirmingDiscard, pauseCapture: model.setCapturePromptVisible) {
       BodyCaptureCamera(directory: directory, seed: model.captureSeed, missingAngles: model.requestedAngles,

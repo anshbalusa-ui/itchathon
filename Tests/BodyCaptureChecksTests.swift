@@ -36,7 +36,8 @@ final class BodyCaptureChecksTests: XCTestCase {
     var calibration = BodyCaptureCalibration()
     for step in 0...4 {
       let at = Double(step) * 0.25
-      calibration.update(observation(at: at, meters: step == 4 ? 1.3 : 1), now: at)
+      let center = step == 4 ? SIMD3<Float>(0.3, 0, 0) : .zero
+      calibration.update(observation(at: at, center: center), now: at)
     }
     XCTAssertNil(calibration.lockBaseline(now: 1))
 
@@ -60,6 +61,37 @@ final class BodyCaptureChecksTests: XCTestCase {
     XCTAssertTrue(calibration.ready(now: 4))
     calibration.reset()
     XCTAssertNil(calibration.lockBaseline(now: 4))
+  }
+
+  func testCalibrationAllowsSafeRangeChangesAndOneBadFrameNeedsFreshEvidence() {
+    var calibration = BodyCaptureCalibration()
+    for (step, meters) in [1.0, 1.3, 1.7].enumerated() {
+      let at = Double(step) * 0.2
+      let progress = calibration.update(observation(at: at, meters: meters), now: at)
+      if step > 0 { XCTAssertGreaterThan(progress, 0) }
+    }
+    XCTAssertTrue(calibration.ready(now: 0.4))
+    XCTAssertEqual(calibration.lockBaseline(now: 0.4)?.radius, 1.7)
+
+    calibration.reset()
+    for step in 0...2 {
+      let at = Double(step) * 0.2
+      calibration.update(observation(at: at), now: at)
+    }
+    calibration.update(nil, now: 0.6)
+    XCTAssertFalse(calibration.ready(now: 0.6))
+    calibration.update(observation(at: 0.8, meters: 4.8), now: 0.8)
+    XCTAssertTrue(calibration.ready(now: 0.8))
+    XCTAssertEqual(calibration.lockBaseline(now: 0.8)?.radius, 4.8)
+  }
+
+  func testCalibrationRejectsInsufficientDepthAndCutOffBody() {
+    var weakDepth = observation(at: 0, meters: 2)
+    weakDepth.depthQuality = 0.39
+    XCTAssertFalse(weakDepth.isValid)
+    var clipped = observation(at: 0, meters: 2)
+    clipped.clipped = true
+    XCTAssertFalse(clipped.isValid)
   }
 
   func testCoverageNeedsUniqueDistributedViewpointsAndAlignedSubsetEvidence() {
@@ -88,6 +120,24 @@ final class BodyCaptureChecksTests: XCTestCase {
     XCTAssertTrue(aligned.hasCoverage())
     XCTAssertFalse(aligned.hasCoverage(sampleIDs: Set(3..<72)))
     XCTAssertFalse(aligned.hasCoverage(sampleIDs: Set(0..<68)))
+  }
+
+  func testFramingUsesSourceEvidenceAndToleratesOrdinaryDistanceAndPreviewJitter() throws {
+    var frame = BodyCaptureFrameAssessment(timestamp: 1, observedAt: 1)
+    frame.bounds = CGRect(x: 0.13, y: -0.002, width: 0.74, height: 0.9)
+    frame.meters = 1.2
+    frame.sourcePersonHeight = 1500
+    let near = try XCTUnwrap(frame.subjectExtent(focalLength: 1000))
+    frame.bounds = CGRect(x: 0.20, y: 0.25, width: 0.24, height: 0.40)
+    frame.meters = 4.5
+    frame.sourcePersonHeight = 400
+    XCTAssertEqual(try XCTUnwrap(frame.subjectExtent(focalLength: 1000)), near, accuracy: 1e-6)
+    XCTAssertFalse(frame.fullBody, "A profile can be usable without validated bilateral landmarks.")
+    frame.clipped = true
+    XCTAssertNil(frame.subjectExtent(focalLength: 1000))
+    frame.clipped = false
+    frame.sourcePersonHeight = 180
+    XCTAssertFalse(frame.isFramed)
   }
 
   func testDepthPlaneRotatesClockwiseAndRejectsMalformedInput() {

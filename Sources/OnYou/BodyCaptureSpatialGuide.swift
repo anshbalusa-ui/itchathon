@@ -5,6 +5,7 @@ import UIKit
 final class BodyCaptureSpatialGuide {
   var root = SCNNode()
   private var halo = SCNNode()
+  private let box = SCNNode()
   private var marker = SCNNode(geometry: SCNSphere(radius: 0.016))
   private var target = SCNNode(geometry: SCNSphere(radius: 0.023))
   private var segments: [SCNNode] = []
@@ -15,6 +16,16 @@ final class BodyCaptureSpatialGuide {
     root.name = "scan.spatial-guide"
     root.isHidden = true
     root.addChildNode(halo)
+    let vertices = [
+      SCNVector3(-1, -1, -1), SCNVector3(1, -1, -1), SCNVector3(1, 1, -1), SCNVector3(-1, 1, -1),
+      SCNVector3(-1, -1, 1), SCNVector3(1, -1, 1), SCNVector3(1, 1, 1), SCNVector3(-1, 1, 1)
+    ]
+    let edges: [UInt16] = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7]
+    box.geometry = SCNGeometry(sources: [.init(vertices: vertices)],
+                               elements: [.init(indices: edges, primitiveType: .line)])
+    box.geometry?.materials = [Self.material(.white)]
+    box.opacity = 0.24
+    root.addChildNode(box)
     for index in 0..<BodyCaptureGuideState.segmentCount {
       let step = Float.pi * 2 / Float(BodyCaptureGuideState.segmentCount)
       let start = Float(index) * step + step * 0.14
@@ -53,9 +64,12 @@ final class BodyCaptureSpatialGuide {
     SCNTransaction.begin()
     SCNTransaction.disableActions = true
     root.simdTransform = state.placement.transform
-    // Keep the guide centered at the lock point but readable from the sides and back.
-    if let angle = state.yaw { halo.eulerAngles.y = Float(angle) }
-    halo.simdScale = SIMD3(state.placement.halfSize.x, state.placement.halfSize.y, state.placement.halfSize.x)
+    // The box stays world-aligned; turn the halo around its fixed vertical axis
+    // so the progress segments don't disappear edge-on at the side views.
+    if let yaw = state.yaw { halo.eulerAngles.y = Float(yaw) }
+    let halfSize = state.placement.halfSize
+    halo.simdScale = SIMD3(halfSize.x, halfSize.y, halfSize.x)
+    box.simdScale = SIMD3(halfSize.x, halfSize.y, min(0.30, halfSize.x * 0.5))
     root.isHidden = false
     if reduceMotion {
       root.removeAllActions()

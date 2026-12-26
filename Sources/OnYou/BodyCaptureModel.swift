@@ -24,7 +24,6 @@ final class BodyCaptureModel {
   private(set) var preparedScene: PreparedAvatarScene?
   private(set) var imageCount = 0
   private(set) var cameraStatus = BodyScanCameraStatus(mode: .initializing)
-  private(set) var position = ScanPositionFeedback()
   private(set) var estimatedRemainingTime: TimeInterval?
   private(set) var hasBuildProgress = false
   private(set) var saveError: String?
@@ -65,17 +64,16 @@ final class BodyCaptureModel {
   func cameraUpdated(_ update: BodyCaptureUpdate, directory: URL, captureID: UUID) {
     guard phase == .capturing, captureDirectory == directory, generation == captureID,
           cameraStatus.mode != .finishing else { return }
-    position = update.position
     cameraStatus.calibrated = update.calibrated
     cameraStatus.calibrationProgress = update.calibrationProgress
     cameraStatus.observedAt = update.observedAt
     cameraStatus.completedViews = update.completedViews
+    cameraStatus.evidenceProgress = update.evidenceProgress
     cameraStatus.missingAngles = update.missingAngles
     cameraStatus.direction = update.direction
     cameraStatus.instruction = update.instruction
     if update.captureComplete {
       cameraStatus.mode = .finishing
-      position = ScanPositionFeedback()
       beginDiagnosticStage(.captureFinalization)
       capture?.finishCapture()
     }
@@ -89,14 +87,13 @@ final class BodyCaptureModel {
     archive = captured
     imageCount = captured.sampleCount
     completedPasses = 1
-    position = ScanPositionFeedback()
     endDiagnosticStage()
     reconstruct()
   }
 
   func cameraFailed(_ error: Error, directory: URL, captureID: UUID) {
     guard phase == .capturing, captureDirectory == directory, generation == captureID else { return }
-    if error as? BodyCaptureCameraError == .interrupted, archive != nil, !requestedAngles.isEmpty {
+    if archive != nil, !requestedAngles.isEmpty {
       fail(error, recovery: .missingViews(requestedAngles))
       return
     }
@@ -165,7 +162,6 @@ final class BodyCaptureModel {
   func setCapturePromptVisible(_ visible: Bool) {
     guard phase == .capturing else { return }
     capture?.setPaused(visible)
-    if visible { position = ScanPositionFeedback() }
   }
 
   func retryProcessing() {
@@ -179,8 +175,10 @@ final class BodyCaptureModel {
     cameraStatus = BodyScanCameraStatus(mode: .initializing)
     cameraStatus.direction = archive.direction
     cameraStatus.missingAngles = requestedAngles
-    cameraStatus.completedViews = BodyCaptureTurn(direction: archive.direction, recoveringAngles: requestedAngles)
-      .feedback(coverage: archive.coverage).completedViews
+    let feedback = BodyCaptureTurn(direction: archive.direction, recoveringAngles: requestedAngles)
+      .feedback(coverage: archive.coverage)
+    cameraStatus.completedViews = feedback.completedViews
+    cameraStatus.evidenceProgress = feedback.evidenceProgress
     phase = .capturing
     beginDiagnosticStage(.framing)
   }
@@ -188,9 +186,7 @@ final class BodyCaptureModel {
   func suspend() {
     switch phase {
     case .reconstructing: fail(CaptureInterrupted(), recovery: .retryProcessing)
-    case .capturing where archive != nil && !requestedAngles.isEmpty:
-      fail(CaptureInterrupted(), recovery: .missingViews(requestedAngles))
-    case .capturing, .preparing: fail(CaptureInterrupted())
+    case .preparing: fail(CaptureInterrupted())
     default: break
     }
   }
@@ -227,7 +223,6 @@ final class BodyCaptureModel {
     completedPasses = 0
     imageCount = 0
     cameraStatus = BodyScanCameraStatus(mode: .initializing)
-    position = ScanPositionFeedback()
     estimatedRemainingTime = nil
     hasBuildProgress = false
     saveError = nil
@@ -248,7 +243,6 @@ final class BodyCaptureModel {
     reconstruction = nil
     capture?.stop()
     capture = nil
-    position = ScanPositionFeedback()
   }
 
   private func fail(_ error: Error, recovery: Recovery = .retake) {

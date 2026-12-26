@@ -5,6 +5,7 @@ struct BodyScanCameraStatus: Equatable {
   var mode: Mode
   var calibrated = false
   var calibrationProgress = 0.0
+  var evidenceProgress = 0.0
   var pendingStart = false
   var observedAt: TimeInterval?
   var completedViews: Set<BodyCaptureView> = []

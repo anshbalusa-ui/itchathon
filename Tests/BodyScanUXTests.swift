@@ -31,7 +31,8 @@ final class BodyScanUXTests: XCTestCase {
     let state = BodyCaptureGuideState(placement: .init(transform: matrix_identity_float4x4, halfSize: SIMD2(0.5, 1)),
                                      capturedBins: bins, yaw: .pi / 2, neededAngle: .pi * 1.5, observedAt: 10)
     XCTAssertTrue(state.isFresh(now: 10.5))
-    XCTAssertFalse(state.isFresh(now: 10.61))
+    XCTAssertTrue(state.isFresh(now: 11))
+    XCTAssertFalse(state.isFresh(now: 11.01))
     XCTAssertFalse(state.isFresh(now: 9.9))
     XCTAssertFalse(state.isFresh(now: .nan))
     XCTAssertEqual(state.capturedBins, bins, "Turning without a saved photo cannot fill the dial.")
@@ -59,6 +60,8 @@ final class BodyScanUXTests: XCTestCase {
     XCTAssertFalse(guide.root.isHidden)
     XCTAssertEqual(guide.capturedBins, [0, 1])
     guide.update(state, now: 10.7, reduceMotion: true)
+    XCTAssertFalse(guide.root.isHidden)
+    guide.update(state, now: 11.01, reduceMotion: true)
     XCTAssertTrue(guide.root.isHidden)
   }
 
@@ -228,6 +231,26 @@ final class BodyScanUXTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testRetakeDoesNotReplaceASavedReviewedAvatar() async throws {
+    let fixture = try XCTUnwrap(Bundle.main.url(forResource: "synthetic-avatar-a", withExtension: "usdz",
+                                             subdirectory: "OnYouTryOnFixtures"))
+    let scene = try await PreparedAvatarScene.load(url: fixture)
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = AvatarScanStore(directory: directory)
+    try store.save(model: fixture, calibration: scene.calibration,
+                   imageCount: AvatarScanInput.minimumImages, completedPasses: 1)
+    let saved = try XCTUnwrap(store.asset)
+    // Discarding and starting a draft cannot mutate the accepted scan. This
+    // exercises the real retake action even when the simulator cannot open LiDAR.
+    let capture = BodyCaptureModel()
+    await capture.start()
+    capture.cancel()
+    XCTAssertEqual(AvatarScanStore(directory: directory).asset, saved)
+    XCTAssertEqual(try AvatarScanStore.digest(saved.url), saved.record.sha256)
+  }
+
   func testStartRequiresFreshCalibrationAndASeparateTap() {
     var status = BodyScanCameraStatus(mode: .framing)
     XCTAssertFalse(status.canStart(now: 10))
@@ -287,8 +310,9 @@ final class BodyScanUXTests: XCTestCase {
     let narrow = CGSize(width: 320, height: 568)
     let framing = BodyScanCameraStatus(mode: .framing, calibrationProgress: 0.4)
     var standardViewport: CGSize?
-    let recovery = BodyScanCameraStatus(mode: .capturing, completedViews: [.front, .firstSide],
-                                        missingAngles: [.pi], instruction: "Show their back.")
+    let recovery = BodyScanCameraStatus(mode: .capturing, evidenceProgress: 0.64,
+                                        completedViews: [.front, .firstSide], missingAngles: [.pi],
+                                        instruction: "Show their back.")
     for (name, size, typeSize, initialStatus) in [
       ("capture-framing", portrait, DynamicTypeSize.large, framing),
       ("capture-ready", portrait, .large, BodyScanCameraStatus(mode: .framing, calibrated: true, calibrationProgress: 1,
@@ -298,7 +322,10 @@ final class BodyScanUXTests: XCTestCase {
       ("capture-accessible", portrait, .accessibility2, recovery),
       ("capture-narrow-accessible", narrow, .accessibility5, framing),
       ("capture-landscape", CGSize(width: 852, height: 393), .large, recovery),
-      ("capture-finishing", portrait, .large, BodyScanCameraStatus(mode: .finishing, completedViews: Set(BodyCaptureView.allCases)))
+      ("capture-refining", portrait, .large, BodyScanCameraStatus(mode: .capturing, evidenceProgress: 0.89,
+        completedViews: Set(BodyCaptureView.allCases), missingAngles: [.pi], instruction: "Hold here for the back view.")),
+      ("capture-finishing", portrait, .large, BodyScanCameraStatus(mode: .finishing, evidenceProgress: 1,
+                                                                 completedViews: Set(BodyCaptureView.allCases)))
     ] {
       var status = initialStatus
       if status.calibrated { status.observedAt = ProcessInfo.processInfo.systemUptime }

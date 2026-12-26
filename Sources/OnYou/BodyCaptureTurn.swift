@@ -17,18 +17,6 @@ enum BodyCaptureView: Int, CaseIterable, Sendable {
     let angle = BodyCaptureCoverage.normalized(direction < 0 ? -yaw : yaw)
     return allCases[Int((angle / (.pi / 2)).rounded()) % allCases.count]
   }
-
-  fileprivate func center(direction: Int) -> Double {
-    Double(rawValue) * (.pi / 2) * (direction < 0 ? -1 : 1)
-  }
-
-  fileprivate var request: String {
-    switch self {
-    case .front: "Walk back to the front."
-    case .back: "Walk behind them."
-    case .firstSide, .secondSide: "Walk to the highlighted side."
-    }
-  }
 }
 
 struct BodyCaptureTurnFeedback: Sendable {
@@ -36,14 +24,14 @@ struct BodyCaptureTurnFeedback: Sendable {
   var missingAngles: [Double]
   var instruction: String
   var captureComplete: Bool
+  var evidenceProgress: Double
 }
 
 struct BodyCaptureTurn {
-  private static let maximumAge = 0.6
-  private static let maximumRate = 25 * Double.pi / 180
-  private static let maximumJump = 15 * Double.pi / 180
-  private static let reacquisitionWindow = 5 * Double.pi / 180
-  private static let frontReturn = 20 * Double.pi / 180
+  private static let maximumAge = 0.9
+  private static let maximumRate = 85 * Double.pi / 180
+  private static let maximumJump = 35 * Double.pi / 180
+  private static let frontWindow = 15 * Double.pi / 180
   private static let targetWindow = 8 * Double.pi / 180
   private static let tolerance = BodyCaptureCoverage.angleTolerance
 
@@ -52,28 +40,18 @@ struct BodyCaptureTurn {
     let time: TimeInterval
   }
 
-  private struct Reacquisition {
-    let anchor: Double
-    var last: Pose
-    var minimum = 0.0
-    var maximum = 0.0
-    var count = 1
-  }
-
   private(set) var direction: Int?
   private(set) var admissibleYaw: Double?
   private(set) var yawRate: Double?
   private(set) var isRecovering: Bool
   private var requestedAngles: [Double] = []
   private var admittedRequest = false
+  private var startedAt: TimeInterval?
   private var lastTimestamp: TimeInterval?
   private var lastPose: Pose?
-  private var poseUsable = false
   private var needsReacquisition = false
-  private var candidate: Reacquisition?
-  private var departure = 0.0
-  private var sidesObserved = 0
-  private var returnedToFront = false
+  private var candidate: (last: Pose, count: Int)?
+  private var travel = 0.0
 
   init(direction: Int? = nil, recoveringAngles: [Double] = []) {
     self.direction = direction == -1 || direction == 1 ? direction : nil
@@ -91,9 +69,6 @@ struct BodyCaptureTurn {
   mutating func resetObservation() {
     lastTimestamp = nil
     losePose()
-    admissibleYaw = nil
-    admittedRequest = false
-    yawRate = nil
   }
 
   mutating func update(yaw: Double?, observedAt: TimeInterval, now: TimeInterval,
@@ -102,79 +77,66 @@ struct BodyCaptureTurn {
     admittedRequest = false
     yawRate = nil
     observe(yaw: yaw, observedAt: observedAt, now: now)
-    poseUsable = usable && lastPose != nil
-    // Finish can be near front, but leave time to capture the wrap before asking for a missing angle.
-    if returnedToFront, !isRecovering, let pose = lastPose,
-       BodyCaptureCoverage.distance(pose.yaw, 0) <= Self.reacquisitionWindow + Self.tolerance,
-       !coverage.hasCoverage() {
-      isRecovering = true
+    if let pose = lastPose {
+      if startedAt == nil { startedAt = pose.time }
+      if abs(travel) >= 340 * .pi / 180 ||
+          (startedAt.map({ pose.time - $0 >= 45 }) == true && !coverage.viewpoints.isEmpty) {
+        isRecovering = true
+      }
     }
 
-    let distinctYaw = distinctYaw(coverage: coverage)
-    let result = feedback(coverage: coverage, distinctYaw: distinctYaw)
-    if let distinctYaw, !result.captureComplete {
-      if !isRecovering {
-        admissibleYaw = distinctYaw
-      } else if let target = result.missingAngles.first,
-                BodyCaptureCoverage.distance(distinctYaw, target) <= Self.targetWindow + Self.tolerance {
-        admissibleYaw = distinctYaw
-        admittedRequest = !requestedAngles.isEmpty
+    let result = feedback(coverage: coverage)
+    if usable, !result.captureComplete, let yaw = lastPose?.yaw {
+      // A redundant angle may still replace a weaker photo. Tracking and
+      // image evidence are scored separately; only the writer can commit either.
+      admissibleYaw = yaw
+      if !requestedAngles.isEmpty, let target = result.missingAngles.first {
+        admittedRequest = BodyCaptureCoverage.distance(yaw, target) <= Self.targetWindow + Self.tolerance
       }
     }
     return result
   }
 
-  mutating func recorded(_ yaw: Double) {
+  mutating func recorded(_ yaw: Double, addedView: Bool = true) {
     guard yaw.isFinite, let admissibleYaw,
           BodyCaptureCoverage.distance(yaw, admissibleYaw) <= Self.tolerance else { return }
-    if admittedRequest { requestedAngles.removeFirst() }
+    if addedView && admittedRequest { requestedAngles.removeFirst() }
     self.admissibleYaw = nil
     admittedRequest = false
   }
 
   func feedback(coverage: BodyCaptureCoverage) -> BodyCaptureTurnFeedback {
-    feedback(coverage: coverage, distinctYaw: distinctYaw(coverage: coverage))
-  }
-
-  private func distinctYaw(coverage: BodyCaptureCoverage) -> Double? {
-    guard poseUsable, let yaw = lastPose?.yaw, coverage.canRecord(azimuth: yaw) else { return nil }
-    return yaw
-  }
-
-  private func feedback(coverage: BodyCaptureCoverage, distinctYaw: Double?) -> BodyCaptureTurnFeedback {
-    let views = completedViews(coverage: coverage)
-    let isFront = lastPose.map { BodyCaptureCoverage.distance($0.yaw, 0) <= Self.frontReturn + Self.tolerance } ?? false
-    let atFinish = isRecovering || (returnedToFront && isFront)
-    if atFinish, requestedAngles.isEmpty, coverage.hasCoverage() {
-      return BodyCaptureTurnFeedback(completedViews: views, missingAngles: [], instruction: "Capture complete.", captureComplete: true)
-    }
-    let targets = isRecovering ? recoveryTargets(coverage: coverage) : []
+    let evidence = coverage.evidence
+    let complete = requestedAngles.isEmpty && evidence.complete
+    let views = complete ? Set(BodyCaptureView.allCases) : completedViews(coverage: coverage)
+    let targets = !complete && isRecovering ? recoveryTargets(coverage: coverage) : []
     let instruction: String
-    if let target = targets.first {
-      let direction = direction ?? 1
-      let view = BodyCaptureView.nearest(to: target, direction: direction)
+    if complete {
+      instruction = "Capture complete."
+    } else if let target = targets.first {
+      let view = BodyCaptureView.nearest(to: target, direction: direction ?? 1)
       if let current = lastPose?.yaw {
         let delta = BodyCaptureCoverage.signed(target - current)
-        if abs(delta) <= Self.targetWindow + Self.tolerance, distinctYaw != nil {
-          instruction = "Hold there."
-        } else if abs(delta) <= Self.tolerance {
-          instruction = view.request
+        if abs(delta) <= 2 * .pi / 180 {
+          instruction = view == .front && evidence.fullBodyPhotos < BodyCaptureCoverage.minimumFullBodyPhotos
+            ? "Hold here with their face and both feet visible."
+            : "Hold here for the \(view.title.lowercased()) view."
         } else {
-          instruction = delta > 0 ? "Step to your right around them." : "Step to your left around them."
+          let side = delta > 0 ? "right" : "left"
+          instruction = "Walk to your \(side) for the \(view.title.lowercased()) view."
         }
       } else {
-        instruction = view.request
+        instruction = "Next: \(view.title.lowercased()) view."
       }
     } else if isRecovering {
-      instruction = "Not enough clear views. Walk more slowly on the next scan."
-    } else if lastPose == nil {
-      instruction = "Slow down and keep them centered."
-    } else if !poseUsable {
-      instruction = "Hold there."
+      instruction = "Keep walking slowly to capture more clear views."
+    } else if direction == nil {
+      instruction = "Walk around them slowly. They stay still."
     } else {
-      instruction = direction == nil ? "Walk around them slowly. They stay still." : "Keep walking around them slowly."
+      instruction = "Keep walking slowly around them."
     }
-    return BodyCaptureTurnFeedback(completedViews: views, missingAngles: targets, instruction: instruction, captureComplete: false)
+    return BodyCaptureTurnFeedback(completedViews: views, missingAngles: targets, instruction: instruction,
+                                   captureComplete: complete, evidenceProgress: complete ? 1 : evidence.progress)
   }
 
   private func recoveryTargets(coverage: BodyCaptureCoverage) -> [Double] {
@@ -192,39 +154,28 @@ struct BodyCaptureTurn {
         }
       }
     }
-    guard let closest else { return [] }
+    // Keep the requested region even when its exact center is occupied.
     var targets = requestedAngles
-    targets[0] = closest
+    if let closest { targets[0] = closest }
     return targets
   }
 
   private func completedViews(coverage: BodyCaptureCoverage) -> Set<BodyCaptureView> {
-    var completed = Set<BodyCaptureView>()
-    for view in BodyCaptureView.allCases {
-      let center = view.center(direction: direction ?? 1)
-      var bins: UInt64 = 0
-      var nearCenter = false
-      for viewpoint in coverage.viewpoints {
-        let distance = BodyCaptureCoverage.distance(viewpoint.azimuth, center)
-        if distance <= .pi / 4 + Self.tolerance {
-          bins |= 1 << BodyCaptureCoverage.bin(viewpoint.azimuth)
-          nearCenter = nearCenter || distance <= .pi / 12 + Self.tolerance
-          if nearCenter, bins.nonzeroBitCount >= 3 {
-            completed.insert(view)
-            break
-          }
-        }
-      }
+    var bins = [UInt64](repeating: 0, count: BodyCaptureView.allCases.count)
+    for viewpoint in coverage.viewpoints {
+      let view = BodyCaptureView.nearest(to: viewpoint.azimuth, direction: direction ?? 1)
+      bins[view.rawValue] |= 1 << BodyCaptureCoverage.bin(viewpoint.azimuth)
     }
-    return completed
+    return Set(BodyCaptureView.allCases.filter { bins[$0.rawValue].nonzeroBitCount >= 8 })
   }
 
   private mutating func losePose() {
     lastPose = nil
-    poseUsable = false
     candidate = nil
+    admissibleYaw = nil
+    admittedRequest = false
+    yawRate = nil
     needsReacquisition = true
-    if direction == nil { departure = 0 }
   }
 
   private mutating func observe(yaw: Double?, observedAt: TimeInterval, now: TimeInterval) {
@@ -239,28 +190,23 @@ struct BodyCaptureTurn {
         return
       }
       losePose()
-    } else if !needsReacquisition, BodyCaptureCoverage.distance(pose.yaw, 0) <= Self.reacquisitionWindow + Self.tolerance {
+    } else if !needsReacquisition, BodyCaptureCoverage.distance(pose.yaw, 0) <= Self.frontWindow {
       accept(pose, delta: 0, elapsed: 1)
       return
     }
 
-    if var run = candidate, let delta = Self.continuousDelta(from: run.last, to: pose) {
-      let shift = BodyCaptureCoverage.signed(pose.yaw - run.anchor)
-      run.minimum = min(run.minimum, shift)
-      run.maximum = max(run.maximum, shift)
-      if run.maximum - run.minimum <= Self.maximumJump + Self.tolerance {
-        run.count += 1
-        if run.count >= 3 {
-          accept(pose, delta: delta, elapsed: pose.time - run.last.time)
-        } else {
-          run.last = pose
-          candidate = run
-        }
-        return
+    // After a break or tracking jump, require successive compatible poses at
+    // the new location. Do not bridge the jump or invent views along it.
+    if let candidate, let delta = Self.continuousDelta(from: candidate.last, to: pose) {
+      if candidate.count >= 2 {
+        accept(pose, delta: delta, elapsed: pose.time - candidate.last.time)
+      } else {
+        self.candidate = (pose, candidate.count + 1)
       }
+    } else {
+      needsReacquisition = true
+      candidate = (pose, 1)
     }
-    needsReacquisition = true
-    candidate = Reacquisition(anchor: pose.yaw, last: pose)
   }
 
   private static func continuousDelta(from earlier: Pose, to later: Pose) -> Double? {
@@ -276,27 +222,36 @@ struct BodyCaptureTurn {
     yawRate = delta / elapsed
     needsReacquisition = false
     candidate = nil
-    if direction == nil {
-      departure += delta
-      if abs(departure) >= Self.maximumJump - Self.tolerance,
-         BodyCaptureCoverage.distance(pose.yaw, 0) >= Self.maximumJump - Self.tolerance {
-        direction = departure > 0 ? 1 : -1
+    travel += delta
+    if direction == nil, abs(travel) >= Self.frontWindow - Self.tolerance {
+      direction = travel > 0 ? 1 : -1
+    }
+  }
+}
+
+// Display timing is independent of the frame gate: reject a bad frame immediately,
+// but only interrupt the operator when the same correction survives several frames.
+struct BodyCaptureCue {
+  private var displayed: String?
+  private var pending: (text: String, since: TimeInterval)?
+
+  mutating func update(_ text: String, now: TimeInterval, immediate: Bool = false) -> String {
+    guard let displayed, !immediate else {
+      self.displayed = text
+      pending = nil
+      return text
+    }
+    if text == displayed {
+      pending = nil
+    } else if let pending, pending.text == text {
+      if now - pending.since >= 0.45 {
+        self.displayed = text
+        self.pending = nil
+        return text
       }
+    } else {
+      pending = (text, now)
     }
-    guard let direction, !returnedToFront else { return }
-    let travel = BodyCaptureCoverage.normalized(pose.yaw * Double(direction))
-    let step = delta * Double(direction)
-    let nearFront = BodyCaptureCoverage.distance(travel, 0) <= Self.frontReturn + Self.tolerance
-    if step < -Self.tolerance {
-      if nearFront, sidesObserved == 1 { sidesObserved = 0 }
-      return
-    }
-    if sidesObserved == 0, abs(travel - .pi / 2) <= .pi / 6 + Self.tolerance {
-      sidesObserved = 1
-    } else if sidesObserved == 1, abs(travel - 3 * .pi / 2) <= .pi / 6 + Self.tolerance {
-      sidesObserved = 2
-    } else if sidesObserved == 2, nearFront {
-      returnedToFront = true
-    }
+    return displayed
   }
 }

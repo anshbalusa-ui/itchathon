@@ -20,6 +20,19 @@ struct BodyCaptureFrameAssessment {
   var mask: CVPixelBuffer?
   var issue: BodyCaptureFrameIssue?
   var sourcePersonWidth: Double = 0
+  var sourcePersonHeight: Double = 0
+  var depthQuality: Double = 0
+
+  var isFramed: Bool {
+    guard !clipped, let bounds else { return false }
+    return bounds.minX >= -0.003 && bounds.minY >= -0.003 && bounds.maxX <= 1.003 && bounds.maxY <= 1.003
+      && sourcePersonHeight >= 240
+  }
+
+  func subjectExtent(focalLength: Double) -> Double? {
+    guard isFramed, let meters, focalLength.isFinite, focalLength > 0 else { return nil }
+    return sourcePersonHeight * meters / focalLength
+  }
 }
 
 /// Owns Vision requests and their buffers on the serial capture queue.
@@ -64,9 +77,12 @@ final class BodyCaptureFrameAnalyzer {
       result.bounds = Self.previewBounds(box, frame: frame, viewport: viewport)
       result.clipped = box.minX <= 0 || box.minY <= 0 || box.maxX >= 1 || box.maxY >= 1
       result.sourcePersonWidth = Double(box.width) * Double(CVPixelBufferGetHeight(image))
+      result.sourcePersonHeight = Double(box.height) * Double(CVPixelBufferGetWidth(image))
       let points = try pose2D.results?.first?.recognizedPoints(.all).compactMapValues { point in
         point.confidence >= 0.4 && Self.inImage(point.location) ? point.location : nil
       } ?? [:]
+      // Profile and back views can still have good silhouettes and depth when
+      // Vision can't see both limbs. Only tag verified landmarks as full-body.
       result.fullBody = BodyCaptureEvidence.fullyVisible(points)
       result.frontFacing = BodyCaptureEvidence.facesCamera(points)
       if let leftShoulder = points[.leftShoulder], let rightShoulder = points[.rightShoulder],
@@ -80,11 +96,13 @@ final class BodyCaptureFrameAnalyzer {
         result.torsoUV = CGPoint(x: box.minY + box.height * 0.35, y: 1 - box.midX)
       }
       var depthValid = false
-      if let sceneDepth = frame.sceneDepth, let confidence = sceneDepth.confidenceMap {
+      if let torsoUV = result.torsoUV, let sceneDepth = frame.sceneDepth, let confidence = sceneDepth.confidenceMap {
         let depth = try Self.measureDepth(sceneDepth.depthMap, confidence: confidence, mask: plane,
-                                         box: box, torsoUV: result.torsoUV)
+                                         box: box, torsoUV: torsoUV)
         depthValid = depth.valid
-        result.meters = depth.meters
+        result.meters = depth.torso?.meters
+        result.torsoUV = depth.torso?.point
+        result.depthQuality = depth.quality
       }
       if !depthValid || result.meters == nil {
         result.issue = .depth
@@ -164,8 +182,13 @@ final class BodyCaptureFrameAnalyzer {
                   width: Double(maxX + 1 - minX) / Double(mask.width), height: Double(maxY + 1 - minY) / Double(mask.height))
   }
 
+  private struct TorsoDepth {
+    var meters: Double
+    var point: CGPoint
+  }
+
   private static func measureDepth(_ depthBuffer: CVPixelBuffer, confidence confidenceBuffer: CVPixelBuffer, mask: Plane,
-                                   box: CGRect, torsoUV: CGPoint?) throws -> (valid: Bool, meters: Double?) {
+                                   box: CGRect, torsoUV: CGPoint) throws -> (valid: Bool, torso: TorsoDepth?, quality: Double) {
     try withPlane(depthBuffer, format: kCVPixelFormatType_DepthFloat32, bytes: 4, invalid: .invalidDepth) { depth in
       try withPlane(confidenceBuffer, format: kCVPixelFormatType_OneComponent8, bytes: 1, invalid: .invalidConfidence) { confidence in
         guard depth.width == confidence.width, depth.height == confidence.height else { throw FrameError.invalidConfidence }
@@ -173,7 +196,7 @@ final class BodyCaptureFrameAnalyzer {
         func depthAt(_ x: Int, _ y: Int) -> Float? {
           guard confidence.base.load(fromByteOffset: y * confidence.stride + x, as: UInt8.self) >= medium else { return nil }
           let value = depth.base.loadUnaligned(fromByteOffset: y * depth.stride + x * MemoryLayout<Float>.stride, as: Float.self)
-          return (0.2...3).contains(value) ? value : nil
+          return (0.2...5).contains(value) ? value : nil
         }
         // Rotate normalized native depth pixel centers clockwise into the upright mask. No resampled plane is needed.
         func maskColumn(_ y: Int) -> Int { (2 * (depth.height - y) - 1) * mask.width / (2 * depth.height) }
@@ -195,30 +218,46 @@ final class BodyCaptureFrameAnalyzer {
           }
         }
         let total = counts.x + counts.y + counts.z, usable = valid.x + valid.y + valid.z
+        let quality = min(Double(usable) / Double(max(total, 1)),
+                          Double(valid.x) / Double(max(counts.x, 1)),
+                          Double(valid.y) / Double(max(counts.y, 1)),
+                          Double(valid.z) / Double(max(counts.z, 1)))
         let covered = usable >= 30 && usable * 5 >= total * 3 &&
           valid.x >= 8 && valid.x * 5 >= counts.x * 2 &&
           valid.y >= 8 && valid.y * 5 >= counts.y * 2 &&
           valid.z >= 8 && valid.z * 5 >= counts.z * 2
-        guard let torsoUV else { return (covered, nil) }
-        let meters: Double? = withUnsafeTemporaryAllocation(of: Float.self, capacity: 81) { samples in
+        guard covered else { return (false, nil, quality) }
+        typealias PointSample = (x: Int, y: Int, depth: Float, offset: Int)
+        let torso = withUnsafeTemporaryAllocation(of: PointSample.self, capacity: 81) { samples -> TorsoDepth? in
+          let centerX = Int(torsoUV.x * Double(depth.width)), centerY = Int(torsoUV.y * Double(depth.height))
+          let stepX = max(1, Int(min(box.height / 32, 0.025) * Double(depth.width)))
+          let stepY = max(1, Int(min(box.width / 16, 0.025) * Double(depth.height)))
           var count = 0
           for row in -4...4 {
-            for column in -4...4 {
-              let u = torsoUV.x + Double(column) * min(box.height / 16, 0.05)
-              let v = torsoUV.y + Double(row) * min(box.width / 8, 0.05)
-              guard (0..<1).contains(u), (0..<1).contains(v) else { continue }
-              let x = Int(u * Double(depth.width)), y = Int(v * Double(depth.height))
-              guard isPerson(column: maskColumn(y), row: maskRow(x)), let value = depthAt(x, y) else { continue }
-              samples[count] = value
+            let y = centerY + row * stepY
+            guard (0..<depth.height).contains(y) else { continue }
+            let column = maskColumn(y)
+            for col in -4...4 {
+              let x = centerX + col * stepX
+              guard (0..<depth.width).contains(x), isPerson(column: column, row: maskRow(x)),
+                    let value = depthAt(x, y) else { continue }
+              samples[count] = (x, y, value, row * row + col * col)
               count += 1
             }
           }
           guard count >= 12 else { return nil }
           var validSamples = UnsafeMutableBufferPointer(start: samples.baseAddress, count: count)
-          validSamples.sort()
-          return Double(validSamples[count / 2])
+          validSamples.sort { $0.depth < $1.depth }
+          let median = validSamples[count / 2]
+          // Unproject a measured foreground pixel, not a nearby joint that may
+          // project into a gap between limbs or outside a profile mask.
+          let center = validSamples.lazy.filter { abs($0.depth - median.depth) <= 0.06 }
+            .min { $0.offset < $1.offset } ?? median
+          return TorsoDepth(meters: Double(center.depth),
+                            point: CGPoint(x: (Double(center.x) + 0.5) / Double(depth.width),
+                                           y: (Double(center.y) + 0.5) / Double(depth.height)))
         }
-        return (covered, meters)
+        return (covered, torso, quality)
       }
     }
   }

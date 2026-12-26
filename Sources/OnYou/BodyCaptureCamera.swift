@@ -1,13 +1,13 @@
 import ARKit
 import AVFoundation
 import Foundation
+import OSLog
 import SceneKit
 import SwiftUI
 import UIKit
 import simd
 
 struct BodyCaptureUpdate {
-  var position: ScanPositionFeedback
   var calibrationProgress: Double
   var calibrated: Bool
   var observedAt: TimeInterval?
@@ -15,6 +15,7 @@ struct BodyCaptureUpdate {
   var missingAngles: [Double]
   var direction: Int
   var captureComplete: Bool
+  var evidenceProgress: Double
   var instruction: String
   var guide: BodyCaptureGuideState? = nil
 }
@@ -135,15 +136,17 @@ final class BodyCaptureHostViewController: UIViewController {
   }
 
   private func receive(_ update: BodyCaptureUpdate) {
-    latestGuide = update.guide
-    guideExpiry?.cancel()
-    let now = ProcessInfo.processInfo.systemUptime
-    spatialGuide.update(update.guide, now: now, reduceMotion: reduceMotion)
-    if let guide = update.guide, guide.isFresh(now: now) {
+    if let guide = update.guide {
+      latestGuide = guide
+      guideExpiry?.cancel()
+      let now = ProcessInfo.processInfo.systemUptime
+      spatialGuide.update(guide, now: now, reduceMotion: reduceMotion)
       guideExpiry = Task { [weak self] in
-        do { try await Task.sleep(for: .seconds(max(0, (guide.observedAt + 0.6).nextUp - now))) }
+        let delay = guide.observedAt + BodyCaptureGuideState.maximumAge - now
+        do { try await Task.sleep(for: .seconds(max(0, delay))) }
         catch { return }
         guard !Task.isCancelled else { return }
+        self?.latestGuide = nil
         self?.spatialGuide.update(nil, now: ProcessInfo.processInfo.systemUptime, reduceMotion: true)
       }
     }
@@ -156,15 +159,11 @@ final class BodyCaptureHostViewController: UIViewController {
 enum BodyCaptureCameraError: LocalizedError, Equatable {
   case permission
   case unsupported
-  case interrupted
-  case insufficientViews
 
   var errorDescription: String? {
     switch self {
     case .permission: "Camera access is not authorized."
     case .unsupported: "This device does not support body capture with LiDAR."
-    case .interrupted: "Camera tracking was interrupted. Frame the person again."
-    case .insufficientViews: "Not enough clear views. Walk more slowly while the person stays still."
     }
   }
 }
@@ -197,8 +196,20 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
     let speed: Double
     let angularSpeed: Double
     let aimSpeed: Double
-    var stationary: Bool { speed <= 0.30 && angularSpeed <= 0.35 }
+    let scaleSpeed: Double
+    var stationary: Bool { speed <= 0.45 && angularSpeed <= 0.55 }
   }
+
+  private enum Rejection: String {
+    case orientation, tracking, lateAnalysis, person, framing, depth, subjectMoved, blur, redundant, capacity
+  }
+
+#if DEBUG
+  private static let logger = Logger(subsystem: "app.onyou", category: "ScannerCapture")
+  private var rejections: [Rejection: Int] = [:]
+  private var replacements = 0
+  private var lastDiagnostic = -Double.infinity
+#endif
 
   let session = ARSession()
   private let directory: URL
@@ -223,13 +234,15 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
   private var lastFrameTimestamp = -Double.infinity
   private var calibration = BodyCaptureCalibration()
   private var baseline: BodyCaptureBaseline?
+  private var calibratedExtent: Double?
   private var candidateGuidePlacement: BodyCaptureGuideState.Placement?
   private var guidePlacement: BodyCaptureGuideState.Placement?
-  private var guidance = ScanGuidanceTracker()
+  private var cueState = BodyCaptureCue()
   private var turn: BodyCaptureTurn
   private var coverage: BodyCaptureCoverage
   private var samples: [BodyCaptureStoredSample]
   private var nextSampleID: Int
+  private let firstNewSampleID: Int
   private let analyzer = BodyCaptureFrameAnalyzer()
   private let writer: BodyCapturePhotoWriter
 
@@ -247,6 +260,7 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
     coverage = seed?.coverage ?? BodyCaptureCoverage()
     samples = seed?.samples ?? []
     nextSampleID = seed?.nextSampleID ?? 0
+    firstNewSampleID = nextSampleID
     writer = BodyCapturePhotoWriter(directory: directory)
     super.init()
     session.delegateQueue = queue
@@ -315,8 +329,8 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
         }
         let cameraReference = CameraSample(time: frame.timestamp, transform: reference.cameraTransform)
         let current = CameraSample(time: frame.timestamp, transform: frame.camera.transform)
-        guard simd_distance(current.position, cameraReference.position) <= 0.15,
-              current.angle(from: cameraReference) <= 12 * .pi / 180,
+        guard simd_distance(current.position, cameraReference.position) <= 0.25,
+              current.angle(from: cameraReference) <= 18 * .pi / 180,
               reference.azimuth(from: current.position) != nil else {
           self.calibration.reset()
           continuation.resume(returning: false)
@@ -324,7 +338,7 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
         }
         self.baseline = reference
         self.guidePlacement = self.candidateGuidePlacement
-        self.guidance.reset()
+        self.cueState = BodyCaptureCue()
         continuation.resume(returning: true)
       }
     }
@@ -337,7 +351,7 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
       if baseline == nil { calibration.reset() }
       previousCamera = nil
       turn.resetObservation()
-      guidance.reset()
+      cueState = BodyCaptureCue()
       if visible { publish(instruction: "Scan paused.") }
     }
   }
@@ -369,18 +383,20 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
 
   func sessionWasInterrupted(_ session: ARSession) {
     guard !stopped, !finished else { return }
-    if baseline != nil { fail(BodyCaptureCameraError.interrupted); return }
     interrupted = true
-    calibration.reset()
+    if baseline == nil { calibration.reset() }
+    turn.resetObservation()
     previousCamera = nil
-    guidance.reset()
-    publish(instruction: "Camera tracking paused.")
+    publish(instruction: "Camera paused. Keep the person in place.")
   }
 
+  func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool { baseline != nil }
+
   func sessionInterruptionEnded(_ session: ARSession) {
-    guard !stopped, !finished, interrupted, let configuration else { return }
+    guard !stopped, !finished else { return }
     interrupted = false
-    session.run(configuration, options: [.resetTracking])
+    // Keep the existing AR world. Resetting tracking would invalidate the locked
+    // person position and make any subsequent angles incompatible with saved ones.
   }
 
   private func sample() {
@@ -405,21 +421,14 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
       observedViewport = view
       if baseline == nil { calibration.reset() }
       if baseline != nil { turn.resetObservation() }
-      guidance.reset()
+      cueState = BodyCaptureCue()
     }
     guard view.portrait else {
-      unavailable("Hold iPhone upright.", at: now,
-                  position: ScanPositionFeedback(direction: .level, severity: 1, source: "Phone orientation", observedAt: now))
+      unavailable("Hold iPhone upright.", reason: .orientation, at: now)
       return
     }
-    guard case .normal = frame.camera.trackingState else {
-      previousCamera = nil
-      unavailable("Hold still while tracking returns.", at: now)
-      return
-    }
-    guard (0...0.6).contains(now - frame.timestamp) else {
-      previousCamera = nil
-      unavailable("Hold still while tracking returns.", at: now)
+    guard case .normal = frame.camera.trackingState, (0...0.6).contains(now - frame.timestamp) else {
+      unavailable("Pause while the camera finds its position.", reason: .tracking, at: now)
       return
     }
     guard frame.timestamp > lastFrameTimestamp else { return }
@@ -429,127 +438,136 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
     let assessment = try analyzer.analyze(frame, viewport: view.size, now: now)
     let currentTime = ProcessInfo.processInfo.systemUptime
     guard canObserve, currentViewport == view else { return }
-    guard currentTime - now <= 0.6 else {
-      unavailable("Hold there.", at: currentTime)
+    guard (0...0.9).contains(currentTime - frame.timestamp) else {
+      unavailable("Hold the phone steady for a moment.", reason: .lateAnalysis, at: currentTime)
       return
-    }
-    switch assessment.issue {
-    case .multiplePeople: unavailable("Keep only one person in view.", at: now); return
-    case .missingPerson: unavailable("Fit the person from head to toe.", at: now); return
-    default: break
     }
 
     let roll = cameraRoll(frame: frame, viewport: view.size)
-    let bounds = assessment.bounds
-    // A fully framed person need not fill a particular percentage of the view
-    // to start. Once anchored, guide the helper back to the original range.
-    let suggestedDistance = baseline?.radius ?? assessment.meters
-    var position = guidance.update(
-      ScanGuidanceSample(meters: assessment.meters, targetMeters: suggestedDistance,
-                         bounds: bounds, roll: roll, observedAt: now), now: currentTime)
-    let framingOK = !assessment.clipped && (bounds.map(Self.fits) ?? false)
-    let sizeOK = bounds.map { $0.height >= 0.45 } ?? false
-    if position.direction == .hold {
-      if !framingOK {
-        position.direction = .farther
-        position.severity = 0.3
-      } else if !sizeOK {
-        position.direction = .closer
-        position.severity = 0.2
-      }
-    }
-    let directed = position.intensity > 0 ? position.direction.instruction + "." : nil
-    let correction: String?
-    if !framingOK || !sizeOK {
-      correction = directed ?? "Fit the person from head to toe."
+    let extent = assessment.subjectExtent(focalLength: Double(frame.camera.intrinsics.columns.0.x))
+    let framingIssue: (Rejection, String)?
+    if assessment.issue == .multiplePeople {
+      framingIssue = (.person, "Keep only one person in view.")
+    } else if !assessment.isFramed || assessment.issue == .missingPerson {
+      framingIssue = (.framing, "Fit the person from head to toe.")
     } else if assessment.meters == nil || assessment.issue == .depth {
-      correction = "Keep the whole person in good light and within reach of the camera."
-    } else if baseline == nil && !assessment.frontFacing {
-      correction = "Start in front of them, facing each other."
-    } else if baseline == nil, let bounds, abs(bounds.midX - 0.5) > 0.14 || abs(bounds.midY - 0.5) > 0.14 {
-      correction = directed ?? "Center the person in the frame."
-    } else if abs(roll) > 12 * .pi / 180 {
-      correction = "Hold iPhone upright."
+      framingIssue = (.depth, "LiDAR can’t see the whole person. Keep them unobstructed and within reach.")
+    } else if let extent, let calibratedExtent, !(0.68...1.35).contains(extent / calibratedExtent) {
+      framingIssue = (.framing, "Keep their head and feet clear of obstacles.")
+    } else if abs(roll) > BodyCaptureCalibrationObservation.maximumRoll {
+      framingIssue = (.orientation, "Hold iPhone upright.")
     } else {
-      correction = nil
+      framingIssue = nil
     }
 
+    // LiDAR samples the visible torso surface. Estimate a point just inside it
+    // so front and back observations agree on one fixed, gravity-aligned center.
     let torso = assessment.torsoUV.flatMap { uv in
-      assessment.meters.flatMap { worldPoint(frame: frame, uv: uv, depth: $0) }
+      assessment.meters.flatMap { worldPoint(frame: frame, uv: uv, depth: $0 + 0.12) }
     }
     if let baseline {
       let yaw = baseline.azimuth(from: camera.position)
-      // A front depth sample lies on the torso surface. Allow for the opposite
-      // surface at the back, but never move the center along with a walking subject.
-      let anchored = torso.map { simd_distance($0, baseline.targetWorld) <= 0.55 } ?? false
-      let frontEvidence = assessment.fullBody && assessment.frontFacing
-      let needsFront = yaw.map { BodyCaptureCoverage.distance($0, 0) <= .pi / 12 } == true &&
-        coverage.viewpoints.count(where: \.fullBody) < BodyCaptureCoverage.minimumFullBodyPhotos
-      let captureCorrection = correction ?? (!anchored ? "Keep the person in the original spot." :
-        needsFront && !frontEvidence ? "Frame their face and both feet from the front." : nil)
+      let anchored = torso.map { target in
+        let offset = target - baseline.targetWorld
+        return abs(offset.y) <= 0.40 && simd_length_squared(SIMD2(offset.x, offset.z)) <= 0.50 * 0.50
+      } ?? false
+      let correction = framingIssue ?? (!anchored ? (.subjectMoved, "Keep the person in the original spot.") : nil)
       var feedback = turn.update(yaw: yaw, observedAt: frame.timestamp, now: currentTime,
-                                 usable: captureCorrection == nil, coverage: coverage)
-      var cue = captureCorrection ?? directed ?? feedback.instruction
-      if let yaw = turn.admissibleYaw, let mask = assessment.mask, coverage.canRecord(azimuth: yaw) {
-        if let rates, let turnRate = turn.yawRate, sharp(frame, width: assessment.sourcePersonWidth,
-                                                       turnRate: turnRate, aimSpeed: rates.aimSpeed) {
-          if samples.count >= BodyCaptureController.maximumPhotos { throw BodyCaptureCameraError.insufficientViews }
-          let sample = try writer.write(frame: frame, sampleID: nextSampleID, azimuth: yaw,
-                                        fullBody: frontEvidence &&
-                                          BodyCaptureCoverage.distance(yaw, 0) <= .pi / 12, mask: mask)
-          guard coverage.record(sampleID: sample.sampleID, imageURL: sample.imageURL,
-                                azimuth: sample.azimuth, fullBody: sample.fullBody) else {
-            throw AvatarScanError.insufficientCoverage
+                                 usable: correction == nil, coverage: coverage)
+      var cue = correction?.1 ?? feedback.instruction
+      if let correction {
+        reject(correction.0)
+      } else if let yaw = turn.admissibleYaw, let mask = assessment.mask {
+        let fullBody = assessment.fullBody
+        if let rates, let turnRate = turn.yawRate,
+           let quality = quality(frame, assessment: assessment, turnRate: turnRate, rates: rates) {
+          if let selection = coverage.selection(azimuth: yaw, fullBody: fullBody, quality: quality) {
+            if selection == .append && samples.count >= BodyCaptureController.maximumPhotos {
+              reject(.capacity)
+            } else {
+              try accept(frame, mask: mask, yaw: yaw, fullBody: fullBody, quality: quality, selection: selection)
+              feedback = turn.feedback(coverage: coverage)
+              cue = feedback.instruction
+            }
+          } else {
+            reject(.redundant)
           }
-          nextSampleID += 1
-          samples.append(sample)
-          turn.recorded(yaw)
-          feedback = turn.feedback(coverage: coverage)
-          cue = feedback.instruction
+        } else if coverage.canRecord(azimuth: yaw) {
+          reject(.blur)
+          cue = "Slow down and keep the phone aimed at them."
         } else {
-          cue = "Slow down. Keep the phone aimed at them."
+          reject(.redundant)
         }
+      } else if turn.admissibleYaw == nil {
+        reject(.tracking)
       }
       captureComplete = feedback.captureComplete
-      if !captureComplete && turn.isRecovering && feedback.missingAngles.isEmpty {
-        throw BodyCaptureCameraError.insufficientViews
-      }
-      publish(instruction: captureComplete ? "Checking your scan…" : cue,
-              position: captureComplete ? ScanPositionFeedback() : position, at: now, feedback: feedback,
-              showGuide: anchored && framingOK && assessment.issue == nil)
+      publish(instruction: captureComplete ? "Checking your scan…" : cue, at: currentTime, feedback: feedback,
+              guideTime: anchored || torso == nil ? frame.timestamp : nil)
     } else {
-      if correction == nil, let rates, let meters = assessment.meters, let bounds, let target = torso {
-        candidateGuidePlacement = guidePlacement(frame: frame, bounds: bounds, meters: meters,
-                                                  up: SIMD3(0, 1, 0), viewport: view.size)
+      let startCue = framingIssue?.1 ?? (!assessment.frontFacing ? "Start in front of them, facing each other." :
+        !assessment.fullBody ? "Keep their face and both feet visible." : nil)
+      if startCue == nil, let rates, let meters = assessment.meters, let bounds = assessment.bounds, let target = torso {
         calibration.update(BodyCaptureCalibrationObservation(
-          observedAt: now, meters: meters, targetWorld: target, cameraTransform: frame.camera.transform,
-          roll: roll, bounds: bounds,
-          frontFacing: assessment.frontFacing, trackingNormal: true, stationary: rates.stationary), now: currentTime)
+          observedAt: currentTime, meters: meters, targetWorld: target, cameraTransform: frame.camera.transform,
+          roll: roll, bounds: bounds, frontFacing: assessment.frontFacing, trackingNormal: true,
+          stationary: rates.stationary, depthQuality: assessment.depthQuality,
+          sourcePersonHeight: assessment.sourcePersonHeight, fullBody: assessment.fullBody,
+          clipped: !assessment.isFramed), now: currentTime)
+        if calibration.ready(now: currentTime) {
+          calibratedExtent = extent
+          candidateGuidePlacement = guidePlacement(frame: frame, bounds: bounds, meters: meters + 0.12,
+                                                    up: SIMD3(0, 1, 0), viewport: view.size)
+        }
       } else {
         calibration.update(nil, now: currentTime)
         candidateGuidePlacement = nil
+        if let framingIssue { reject(framingIssue.0) }
       }
       let ready = calibration.ready(now: currentTime)
-      publish(instruction: correction ?? (ready ? "Tap Start scan. They stay still; you walk around." : "Hold briefly. Ask them to stay still, arms slightly out."),
-              position: position, at: now)
+      publish(instruction: ready ? "Tap Start scan, then walk around them." :
+                startCue ?? "Hold briefly while they stand still.", at: currentTime, immediate: ready)
     }
   }
 
-  private static func fits(_ bounds: CGRect) -> Bool {
-    bounds.minX >= 0.02 && bounds.minY >= 0.02 && bounds.maxX <= 0.98 && bounds.maxY <= 0.98
+  private func accept(_ frame: ARFrame, mask: CVPixelBuffer, yaw: Double, fullBody: Bool, quality: Double,
+                      selection: BodyCaptureCoverage.Selection) throws {
+    let sample = try writer.write(frame: frame, sampleID: nextSampleID, azimuth: yaw, fullBody: fullBody, mask: mask)
+    guard coverage.record(sampleID: sample.sampleID, imageURL: sample.imageURL, azimuth: sample.azimuth,
+                          fullBody: fullBody, quality: quality, selection: selection) else {
+      throw AvatarScanError.insufficientCoverage
+    }
+    nextSampleID += 1
+    switch selection {
+    case .append:
+      samples.append(sample)
+    case .replace(let id):
+      guard let index = samples.firstIndex(where: { $0.sampleID == id }) else { throw AvatarScanError.insufficientCoverage }
+      let old = samples[index]
+      samples[index] = sample
+      // On a resumed scan the model may still need its prior sealed archive.
+      if id >= firstNewSampleID {
+        for url in [old.imageURL, old.depthURL, old.maskURL] { try? FileManager.default.removeItem(at: url) }
+      }
+#if DEBUG
+      replacements += 1
+#endif
+    }
+    turn.recorded(yaw, addedView: selection == .append)
   }
 
   private func rates(for camera: CameraSample) -> Rates? {
     defer { previousCamera = camera }
     guard let previousCamera else { return nil }
     let elapsed = camera.time - previousCamera.time
-    guard (0.04...0.6).contains(elapsed) else { return nil }
+    guard (0.04...0.9).contains(elapsed) else { return nil }
     let speed = Double(simd_distance(camera.position, previousCamera.position)) / elapsed
     let angular = camera.angle(from: previousCamera) / elapsed
     guard speed.isFinite, angular.isFinite else { return nil }
     // Panning to follow the same point is expected during an orbit. Estimate
     // blur from movement of that point in camera space, not raw world rotation.
     var aimSpeed = angular
+    var scaleSpeed = 0.0
     if let target = baseline?.targetWorld {
       let before = previousCamera.rotation.inverse.act(target - previousCamera.position)
       let after = camera.rotation.inverse.act(target - camera.position)
@@ -557,15 +575,23 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
       let oldUV = SIMD2(before.x, before.y) / before.z
       let newUV = SIMD2(after.x, after.y) / after.z
       aimSpeed = Double(simd_distance(oldUV, newUV)) / elapsed
+      scaleSpeed = abs(log(Double(after.z / before.z))) / elapsed
     }
-    return Rates(speed: speed, angularSpeed: angular, aimSpeed: aimSpeed)
+    return Rates(speed: speed, angularSpeed: angular, aimSpeed: aimSpeed, scaleSpeed: scaleSpeed)
   }
 
-  private func sharp(_ frame: ARFrame, width: Double, turnRate: Double, aimSpeed: Double) -> Bool {
+  private func quality(_ frame: ARFrame, assessment: BodyCaptureFrameAssessment,
+                       turnRate: Double, rates: Rates) -> Double? {
     let exposure = frame.camera.exposureDuration, intrinsics = frame.camera.intrinsics
+    let resolution = frame.camera.imageResolution
     let focal = Double(max(intrinsics.columns.0.x, intrinsics.columns.1.y))
-    return exposure.isFinite && exposure > 0 && width.isFinite && width > 0 && focal.isFinite && focal > 0
-      && abs(turnRate) * exposure * width / 2 <= 2 && aimSpeed * exposure * focal <= 2
+    let width = assessment.sourcePersonWidth, height = assessment.sourcePersonHeight
+    let referenceScale = min(1, 1920 / Double(max(resolution.width, resolution.height)))
+    let smear = exposure * referenceScale * max(rates.aimSpeed * focal,
+                                                abs(turnRate) * width / 2, rates.scaleSpeed * height / 2)
+    guard exposure.isFinite, exposure > 0, width > 0, height > 0, focal > 0,
+          smear.isFinite, smear <= 3 else { return nil }
+    return 0.55 * (1 - smear / 3) + 0.30 * assessment.depthQuality + 0.15 * min(1, height * referenceScale / 1200)
   }
 
   private func worldPoint(frame: ARFrame, uv: CGPoint, depth: Double) -> SIMD3<Float>? {
@@ -587,30 +613,52 @@ private final class BodyCaptureRuntime: NSObject, ARSessionDelegate, @unchecked 
     return hypot(dx, dy) > 0.01 ? atan2(dx, -dy) : .pi / 2
   }
 
-  private func unavailable(_ instruction: String, at now: TimeInterval,
-                           position: ScanPositionFeedback = ScanPositionFeedback()) {
-    guidance.reset()
-    if baseline == nil { calibration.reset() }
+  private func unavailable(_ instruction: String, reason: Rejection, at now: TimeInterval) {
+    reject(reason)
+    previousCamera = nil
+    if baseline == nil { calibration.update(nil, now: now) }
     else { turn.resetObservation() }
-    publish(instruction: instruction, position: position, at: now)
+    publish(instruction: instruction, at: now)
   }
 
-  private func publish(instruction: String, position: ScanPositionFeedback = ScanPositionFeedback(),
-                       at time: TimeInterval? = nil, feedback: BodyCaptureTurnFeedback? = nil,
-                       showGuide: Bool = false) {
+  private func publish(instruction: String, at time: TimeInterval? = nil, feedback: BodyCaptureTurnFeedback? = nil,
+                       guideTime: TimeInterval? = nil, immediate: Bool = false) {
     let feedback = feedback ?? turn.feedback(coverage: coverage)
-    let ready = baseline == nil && calibration.ready(now: ProcessInfo.processInfo.systemUptime)
-    let guide = showGuide ? guidePlacement.map {
-      BodyCaptureGuideState(placement: $0, capturedBins: BodyCaptureGuideState.capturedBins(in: coverage),
-                            yaw: turn.currentAzimuth, neededAngle: feedback.missingAngles.first,
-                            observedAt: time ?? ProcessInfo.processInfo.systemUptime)
-    } : nil
-    let update = BodyCaptureUpdate(position: position, calibrationProgress: calibration.progress,
-                                   calibrated: ready,
+    let now = time ?? ProcessInfo.processInfo.systemUptime
+    let ready = baseline == nil && calibration.ready(now: now)
+    let guide = guideTime.flatMap { observedAt in
+      guidePlacement.map {
+        BodyCaptureGuideState(placement: $0, capturedBins: BodyCaptureGuideState.capturedBins(in: coverage),
+                              yaw: turn.currentAzimuth, neededAngle: feedback.missingAngles.first, observedAt: observedAt)
+      }
+    }
+    let instruction = cueState.update(instruction, now: now,
+                                      immediate: immediate || time == nil || captureComplete)
+    let update = BodyCaptureUpdate(calibrationProgress: calibration.progress, calibrated: ready,
                                    observedAt: time, completedViews: feedback.completedViews,
                                    missingAngles: feedback.missingAngles, direction: turn.direction ?? 1,
-                                   captureComplete: captureComplete, instruction: instruction, guide: guide)
+                                   captureComplete: captureComplete, evidenceProgress: feedback.evidenceProgress,
+                                   instruction: instruction, guide: guide)
+    diagnose(now: now, needed: feedback.missingAngles.count)
     dispatchCallback { [onUpdate] in onUpdate(update) }
+  }
+
+  private func reject(_ reason: Rejection) {
+#if DEBUG
+    rejections[reason, default: 0] += 1
+#endif
+  }
+
+  private func diagnose(now: TimeInterval, needed: Int) {
+#if DEBUG
+    guard baseline != nil, captureComplete || now - lastDiagnostic >= 5 else { return }
+    lastDiagnostic = now
+    let evidence = coverage.evidence
+    let reasons = rejections.sorted { $0.key.rawValue < $1.key.rawValue }
+      .map { "\($0.key.rawValue):\($0.value)" }.joined(separator: ",")
+    Self.logger.debug("accepted=\(evidence.photos) replaced=\(self.replacements) bins=\(evidence.bins)/\(BodyCaptureCoverage.minimumBins) gapDegrees=\(Int((evidence.maximumGap * 180 / .pi).rounded())) fullBody=\(evidence.fullBodyPhotos)/\(BodyCaptureCoverage.minimumFullBodyPhotos) photosRemaining=\(max(0, BodyCaptureCoverage.minimumPhotos - evidence.photos)) targets=\(needed) complete=\(self.captureComplete) rejected=\(reasons, privacy: .public)")
+    rejections.removeAll(keepingCapacity: true)
+#endif
   }
 
   private func guidePlacement(frame: ARFrame, bounds: CGRect, meters: Double,
